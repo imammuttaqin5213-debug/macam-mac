@@ -1,0 +1,65 @@
+"""Makes our own copy of two Windhawk catalog mods from their newest official source.
+
+    python tambalan.py <mod id> <official source> <output>
+
+The copy gets its own id (local@<id>-macam), so updating the catalog mod never
+replaces it, and carries the changes below. A change whose spot is gone from a
+new version stops the script with a message instead of building half of it.
+"""
+import pathlib
+import re
+import sys
+
+HERE = pathlib.Path(__file__).parent
+
+
+def edit(s, old, new, what):
+    if s.count(old) != 1:
+        sys.exit(f"tambalan: the spot for '{what}' is not in this version ({s.count(old)} found)")
+    return s.replace(old, new)
+
+
+def genie(s):
+    lights = (HERE / "genie-lights.inc").read_text(encoding="utf-8")
+    s = edit(s, "    if (!(style & WS_CAPTION)) return false;",
+             "    // The macOS Tahoe app windows draw their own title bar (WindowStyle.None),\n"
+             "    // so they carry the marker instead of WS_CAPTION.\n"
+             "    if (!(style & WS_CAPTION) && !GetPropW(hWnd, L\"MacamMacApp\")) return false;",
+             "Mac apps get the genie")
+    m = re.search(r"\n[^\n]*\bMacGenieIsLaunchWindow\(HWND hWnd[^\n]*\{\n", s)
+    if not m:
+        sys.exit("tambalan: MacGenieIsLaunchWindow is not in this version")
+    s = s[:m.start() + 1] + lights + "\n" + s[m.start() + 1:]
+    return edit(s, "        CopySnapshot(pTempBits);\n",
+                "        CopySnapshot(pTempBits);\n        MacGenieDrawLights(hWnd, rect, data->pBits, w, h);\n",
+                "the buttons in the window's picture")
+
+
+def translucent(s):
+    s = edit(s, "VOID EnableBlurBehind(HWND hWnd)\n{",
+             "static bool SystemIsLight()\n{\n    DWORD v = 0, n = sizeof(v);\n"
+             "    return RegGetValueW(HKEY_CURRENT_USER, L\"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Themes\\\\Personalize\",\n"
+             "                        L\"AppsUseLightTheme\", RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS && v;\n}\n\n"
+             "VOID EnableBlurBehind(HWND hWnd)\n{", "light check")
+    s = edit(s, "        accentPolicy.GradientColor = g_settings.AccentBlurBehindClr;",
+             "        // Local change: the configured blend is dark; Light mode gets a pale one,\n"
+             "        // where the windows' dark text stays readable.\n"
+             "        accentPolicy.GradientColor = SystemIsLight() ? 0xD0F8F5F5 : g_settings.AccentBlurBehindClr;\n"
+             "        SetPropW(hWnd, L\"TranslucentWindowsBlur\", (HANDLE)1);", "pale blend in Light mode")
+    return edit(s, "            ReleaseSRWLockExclusive(&g_ThemeChangeLock);\n        }\n    }",
+                "            ReleaseSRWLockExclusive(&g_ThemeChangeLock);\n\n"
+                "            if (GetPropW(hWnd, L\"TranslucentWindowsBlur\"))\n                EnableBlurBehind(hWnd);\n        }\n    }",
+                "blend again when the theme changes")
+
+
+def main():
+    mod, src, out = sys.argv[1:4]
+    s = pathlib.Path(src).read_text(encoding="utf-8").replace("\r\n", "\n")
+    s = {"macos-minimize-animation": genie, "translucent-windows": translucent}[mod](s)
+    s = edit(s, f"// @id              {mod}\n", f"// @id              {mod}-macam\n", "id")
+    s = re.sub(r"(// @name +)([^\n]+)", r"\1\2 (Macam Mac)", s, count=1)
+    pathlib.Path(out).write_text(s, encoding="utf-8", newline="\n")
+    print(f"{mod}: {re.search(r'@version +(\S+)', s).group(1)}")
+
+
+main()

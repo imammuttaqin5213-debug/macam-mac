@@ -1,0 +1,9 @@
+# The icon of each of our own apps: part of the app's id = icon. Every other app keeps its own.
+Macam Mac\Finder.exe=finder
+Macam Mac\System Settings.exe=settings
+Macam Mac\Calculator.exe=calculator
+Macam Mac\Notes.exe=notes
+Macam Mac\Reminders.exe=reminders
+Macam Mac\Calendar.exe=calendar
+Macam Mac\Clock.exe=clock
+Macam Mac\Activity Monitor.exe=activity

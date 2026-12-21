@@ -1,0 +1,7 @@
+apps/out/
+mods/third-party/out/
+voice/.venv/
+voice/gemini-key.txt
+voice/dock-ask.txt
+voice/*.log
+*.dll
