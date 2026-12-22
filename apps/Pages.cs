@@ -368,7 +368,7 @@ static class Pages
     }
     static UIElement Siri()
     {
-        return U.Page(U.Hero(0xE720, U.Purple, "Siri", "Open Spotlight and press the microphone to ask. It opens apps, changes the volume or brightness and searches the web."), U.Group(ModToggle("Spotlight and Siri", "spotlight")),
+        return U.Page(U.Hero(0xE720, U.Purple, "Siri", "Open Spotlight and press the microphone to ask. It opens apps, changes the volume or brightness and searches the web."), U.Group(ModToggle("Spotlight", "spotlight", true, "The search field on the desktop and in the menu bar."), ModToggle("Siri", "siri", true, "The microphone in Spotlight: speak to open apps, change the volume or brightness and search the web.")),
             U.Group(U.Link("Copilot", "ms-settings:privacy-copilot", 0xE99A, U.Purple), U.Link("Speech", "ms-settings:speech", 0xE720, U.Gray), U.Link("Voice activation", "ms-settings:privacy-voiceactivation", 0xE767, U.Gray)));
     }
     static UIElement MenuBar()

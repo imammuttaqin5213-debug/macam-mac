@@ -121,9 +121,9 @@ class MacWin : Window
         Grid.SetColumn(RightSide, 1); g.Children.Add(RightSide);
 
         var lights = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(16, 17, 0, 15), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left };
-        lights.Children.Add(Light(0xFF5F57, "M3,3L9,9M9,3L3,9", "Close", Close));
-        lights.Children.Add(Light(0xFEBC2E, "M2.5,6L9.5,6", "Minimize", () => WindowState = WindowState.Minimized));
-        lights.Children.Add(Light(0x28C840, "M6,2.5L6,9.5M2.5,6L9.5,6", "Zoom", Zoom));
+        lights.Children.Add(Light(0xFF5F57, "M3.3,3.3L8.7,8.7M8.7,3.3L3.3,8.7", "Close", Quit));
+        lights.Children.Add(Light(0xFEBC2E, "M2.6,6L9.4,6", "Minimize", () => WindowState = WindowState.Minimized));
+        lights.Children.Add(Light(0x28C840, "M2.9,2.9L6.1,2.9L2.9,6.1ZM9.1,9.1L5.9,9.1L9.1,5.9Z", "Zoom", Zoom));
         Action<double> signs = o => { foreach (Button b in lights.Children) ((Grid)b.Content).Children[1].Opacity = o; };
         lights.MouseEnter += (s, e) => signs(1); lights.MouseLeave += (s, e) => signs(0);
         var top = new DockPanel(); top.Children.Add(lights); top.Children.Add(TopBar); DockPanel.SetDock(top, System.Windows.Controls.Dock.Top); LeftSide.Children.Add(top);
@@ -136,9 +136,10 @@ class MacWin : Window
         {
             bool c = Keyboard.Modifiers == ModifierKeys.Control;
             if (e.Key == Key.Escape && sheet.Visibility == Visibility.Visible) { var f = onCancel; Dismiss(); if (f != null) f(); e.Handled = true; }
-            else if (c && e.Key == Key.W) Close(); else if (c && e.Key == Key.M) WindowState = WindowState.Minimized;
+            else if (c && e.Key == Key.W) Quit(); else if (c && e.Key == Key.M) WindowState = WindowState.Minimized;
         };
-        SourceInitialized += (s, e) => { var hw = new WindowInteropHelper(this).Handle; SetPropW(hw, "MacamMacApp", (IntPtr)1); HwndSource.FromHwnd(hw).AddHook(Proc); };
+        SourceInitialized += (s, e) => { var hw = new WindowInteropHelper(this).Handle; SetPropW(hw, "MacamMacApp", (IntPtr)1); Inset(); HwndSource.FromHwnd(hw).AddHook(Proc); };
+        DpiChanged += (s, e) => Inset();
         LocationChanged += (s, e) => PlaceWall(); SizeChanged += (s, e) => PlaceWall();
         SystemEvents.UserPreferenceChanged += Pref; Closed += (s, e) => SystemEvents.UserPreferenceChanged -= Pref;
     }
@@ -184,7 +185,7 @@ class MacWin : Window
     static Button Light(uint c, string sign, string name, Action a)
     {
         var g = new Grid { Width = 14, Height = 14 }; g.Children.Add(new Ellipse { Fill = U.B(c) });
-        g.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse(sign), Stroke = U.B(0, 150), StrokeThickness = 1.4, Opacity = 0, Margin = new Thickness(1) });
+        g.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse(sign), Stroke = sign.Contains("Z") ? null : U.B(0x280A00, 165), Fill = sign.Contains("Z") ? U.B(0x002800, 165) : null, StrokeThickness = 1.35, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Opacity = 0, Margin = new Thickness(1) });
         var b = new Button { Style = (Style)U.Res["Bare"], Content = g, Margin = new Thickness(0, 0, 9, 0) }; AutomationProperties.SetName(b, name); b.Click += (s, e) => a(); return b;
     }
     protected static Button Tool(int glyph, string name, Action a, double size = 13)
@@ -202,6 +203,15 @@ class MacWin : Window
     {
         if (unzoomed != null) { maxW = minW = w; maxH = minH = h; unzoomed = new Rect(unzoomed.Value.Left, unzoomed.Value.Top, w, h); }
         else { MaxWidth = MinWidth = Width = w; MaxHeight = MinHeight = Height = h; }
+    }
+    // Tells the minimize animation how wide the see-through shadow margin is, in pixels, so it leaves it out.
+    void Inset() { var src = PresentationSource.FromVisual(this); if (src != null) SetPropW(new WindowInteropHelper(this).Handle, "MacamMacInset", (IntPtr)(int)Math.Round(Edge * src.CompositionTarget.TransformToDevice.M11)); }
+    // Close: the window first goes down into the Dock like a minimize (the genie), then the app quits.
+    void Quit()
+    {
+        if (App.Testing || !SystemParameters.ClientAreaAnimation || WindowState == WindowState.Minimized) { Close(); return; }
+        WindowState = WindowState.Minimized; var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(950) };
+        t.Tick += (s, e) => { t.Stop(); Close(); }; t.Start();
     }
     bool moving; Point grab = new Point(-1, 0);
     void Zoom() { Zoom(SystemParameters.ClientAreaAnimation && !App.Testing); }

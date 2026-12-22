@@ -30,6 +30,17 @@ def genie(s):
     if not m:
         sys.exit("tambalan: MacGenieIsLaunchWindow is not in this version")
     s = s[:m.start() + 1] + lights + "\n" + s[m.start() + 1:]
+    s = edit(s, "    int w = rect.right - rect.left;\n",
+             "    // Local change: the Mac apps draw their own shadow in a see-through margin\n"
+             "    // around the page; the genie takes only the page, without that margin.\n"
+             "    if (HANDLE inset = GetPropW(hWnd, L\"MacamMacInset\")) {\n"
+             "        const int n = (int)(INT_PTR)inset;\n"
+             "        if (rect.right - rect.left > 4 * n && rect.bottom - rect.top > 4 * n) InflateRect(&rect, -n, -n);\n"
+             "    }\n"
+             "    int w = rect.right - rect.left;\n", "the page without its shadow margin")
+    s = edit(s, "        BOOL screenGrab = isClosing && GetForegroundWindow() == hWnd &&",
+             "        BOOL screenGrab = isClosing && GetForegroundWindow() == hWnd && !GetPropW(hWnd, L\"MacamMacInset\") &&",
+             "no screen grab of a Mac app's margin")
     return edit(s, "        CopySnapshot(pTempBits);\n",
                 "        CopySnapshot(pTempBits);\n        MacGenieDrawLights(hWnd, rect, data->pBits, w, h);\n",
                 "the buttons in the window's picture")
