@@ -12,6 +12,9 @@
 // @exclude         CredentialUIBroker.exe
 // @exclude         LogonUI.exe
 // @exclude         consent.exe
+// @exclude         RobloxPlayerBeta.exe
+// @exclude         RobloxPlayerLauncher.exe
+// @exclude         RobloxCrashHandler.exe
 // @compilerOptions -lole32 -lshell32 -luuid -lcomdlg32
 // ==/WindhawkMod==
 
