@@ -148,7 +148,7 @@ class MacWin : Window
     ImageBrush wallBrush;
     void LoadWall()
     {
-        wallBrush = null; wall.Background = null; int look = Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 2); if (look == 0 || look == 3 || Reg.Int(Pers, "EnableTransparency", 1) == 0) return;
+        wallBrush = null; wall.Background = null; int look = Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1); if (look == 0 || look == 3 || Reg.Int(Pers, "EnableTransparency", 1) == 0) return;
         var pic = global::Win.Thumb(global::Win.WallFile, 240); if (pic == null) return;
         double w = 480, h = Math.Round(480 * SystemParameters.PrimaryScreenHeight / SystemParameters.PrimaryScreenWidth);
         var r = new Rectangle { Width = w + 120, Height = h + 120, Fill = new ImageBrush(pic) { Stretch = Stretch.UniformToFill }, Effect = new BlurEffect { Radius = 34 }, Margin = new Thickness(-60) };
@@ -166,7 +166,7 @@ class MacWin : Window
     void Pref(object s, UserPreferenceChangedEventArgs e) { Dispatcher.BeginInvoke((Action)(() => { var l = Reg.Int(Pers, "AppsUseLightTheme", 0) != 0; if (l != light || e.Category == UserPreferenceCategory.Desktop) Theme(l); })); }
     public void Theme(bool l)
     {
-        int look = Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 2); if (look == 3) l = true;   // Leopard was always light.
+        int look = Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1); if (look == 3) l = true;   // Leopard was always light.
         light = l; U.Theme(l, (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), Reg.Int(Pers, "EnableTransparency", 1) != 0, look);
         double r = new[] { 16.0, 20, 11, 6 }[look]; bool island = look == 1 && !one; Frame.CornerRadius = shadow.CornerRadius = rim.CornerRadius = new CornerRadius(r);
         // The wallpaper ends one point inside the edge line, or it shows through as a dark outline.
