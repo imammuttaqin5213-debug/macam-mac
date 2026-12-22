@@ -299,6 +299,17 @@ static class Win
 
     public static int Get(int spi) { int v = 0; SystemParametersInfoW(spi, 0, ref v, 0); return v; }
     public static void Ok(bool b) { if (!b) throw new Win32Exception(Marshal.GetLastWin32Error()); }
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr p, IntPtr after, string c, string t);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] static extern bool PostMessageW(IntPtr h, int m, IntPtr w, IntPtr l);
+    // Shows or hides the desktop icons now, with the desktop's own "Show desktop icons" command.
+    public static void DesktopIcons(bool show)
+    {
+        IntPtr view = IntPtr.Zero;
+        for (IntPtr w = IntPtr.Zero; view == IntPtr.Zero && (w = FindWindowExW(IntPtr.Zero, w, null, null)) != IntPtr.Zero;) view = FindWindowExW(w, IntPtr.Zero, "SHELLDLL_DefView", null);
+        var list = FindWindowExW(view, IntPtr.Zero, "SysListView32", null);
+        if (list != IntPtr.Zero && IsWindowVisible(list) != show) PostMessageW(view, 0x111, (IntPtr)0x7402, IntPtr.Zero);
+    }
     public static void Changed(string what) { IntPtr r; SendMessageTimeoutW((IntPtr)0xFFFF, 0x1A, IntPtr.Zero, what, 2, 1500, out r); }
 
     // TOUCHPAD_PARAMETERS version 1. on: bit 2 tap, 3 tap and drag, 4 two-finger tap, 5 corner click, 9 reversed scrolling.
