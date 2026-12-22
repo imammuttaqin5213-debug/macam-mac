@@ -5,3 +5,4 @@ voice/gemini-key.txt
 voice/dock-ask.txt
 voice/*.log
 *.dll
+build/

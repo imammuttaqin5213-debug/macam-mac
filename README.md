@@ -4,6 +4,27 @@ A macOS Tahoe style desktop for Windows 11, built on [Windhawk](https://windhawk
 
 ![The desktop: menu bar, Dynamic Island, clock, Spotlight field, widgets and Control Center](screenshots/desktop.png)
 
+## Install
+
+1. Open **PowerShell** (press Start, type `powershell`, press Enter).
+2. Paste this line and press Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/imammuttaqin5213-debug/macam-mac/main/install.ps1 | iex
+```
+
+3. Click **Yes** when Windows asks for permission, then wait a few minutes. The desktop restarts by itself when it is done.
+
+The installer gets [Windhawk](https://windhawk.net) from winget if you don't have it, builds the dock mod and the eight apps on your PC, and installs them. Run the same line again to update; your settings stay. The genie animation and the translucent windows need [Python](https://www.python.org/downloads/); without it the installer skips just those two.
+
+To remove everything:
+
+```powershell
+irm https://raw.githubusercontent.com/imammuttaqin5213-debug/macam-mac/main/uninstall.ps1 | iex
+```
+
+**Cara pasang (Bahasa Indonesia):** buka PowerShell, tempel baris pertama di atas, tekan Enter, lalu klik **Yes**. Tunggu beberapa menit sampai desktop muncul lagi. Untuk menghapus, pakai baris kedua.
+
 ## Screenshots
 
 | | |
