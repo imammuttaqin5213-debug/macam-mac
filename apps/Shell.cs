@@ -120,10 +120,11 @@ class MacWin : Window
         wall.CornerRadius = lr; g.Children.Add(wall); left = U.Dyn(new Border { CornerRadius = lr, BorderThickness = new Thickness(0, 0, 1, 0), Child = LeftSide }, Border.BackgroundProperty, "SideBg"); U.Dyn(left, Border.BorderBrushProperty, "Line"); g.Children.Add(left);
         Grid.SetColumn(RightSide, 1); g.Children.Add(RightSide);
 
-        var lights = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(16, 17, 0, 15), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left };
-        lights.Children.Add(Light(0xFF5F57, "M3.3,3.3L8.7,8.7M8.7,3.3L3.3,8.7", "Close", Quit));
+        var lights = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(16, 17, 0, 0), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        // On the left like a Mac, in Windows' order: minimize, zoom, close.
         lights.Children.Add(Light(0xFEBC2E, "M2.6,6L9.4,6", "Minimize", () => WindowState = WindowState.Minimized));
         lights.Children.Add(Light(0x28C840, "M2.9,2.9L6.1,2.9L2.9,6.1ZM9.1,9.1L5.9,9.1L9.1,5.9Z", "Zoom", Zoom));
+        lights.Children.Add(Light(0xFF5F57, "M3.3,3.3L8.7,8.7M8.7,3.3L3.3,8.7", "Close", Quit));
         Action<double> signs = o => { foreach (Button b in lights.Children) ((Grid)b.Content).Children[1].Opacity = o; };
         lights.MouseEnter += (s, e) => signs(1); lights.MouseLeave += (s, e) => signs(0);
         var top = new DockPanel(); top.Children.Add(lights); top.Children.Add(TopBar); DockPanel.SetDock(top, System.Windows.Controls.Dock.Top); LeftSide.Children.Add(top);

@@ -340,7 +340,7 @@ static class Pages
     {
         if (kind == 2) { var a = Mini(1); var b = Mini(0); b.Clip = new RectangleGeometry(new Rect(34, 0, 34, 46), 0, 0); var both = new Grid(); both.Children.Add(a); both.Children.Add(b); both.Clip = new RectangleGeometry(new Rect(0, 0, 68, 46), 7, 7); return both; }
         bool lite = kind == 1; var g = new Canvas { Width = 68, Height = 46, ClipToBounds = true }; g.Background = new LinearGradientBrush(U.C(lite ? 0xA9CDF6u : 0x2B2E78u), U.C(lite ? 0x3F82DEu : 0x4B3FC0u), 45); Action<double, double, double, double, Brush, double> r = (x, y, w, h, b, k) => { var e = new Rectangle { Width = w, Height = h, Fill = b, RadiusX = k, RadiusY = k }; Canvas.SetLeft(e, x); Canvas.SetTop(e, y); g.Children.Add(e); };
-        r(5, 5, 34, 17, U.B(lite ? 0xFFFFFFu : 0x15164Au), 4); r(9, 10, 22, 6, U.B(U.Blue), 3); r(17, 25, 60, 30, U.B(lite ? 0xFFFFFFu : 0x141416u), 5); r(22, 31, 4, 4, U.B(0xFF5F57), 2); r(28, 31, 4, 4, U.B(0xFEBC2E), 2); r(34, 31, 4, 4, U.B(0x28C840), 2);
+        r(5, 5, 34, 17, U.B(lite ? 0xFFFFFFu : 0x15164Au), 4); r(9, 10, 22, 6, U.B(U.Blue), 3); r(17, 25, 60, 30, U.B(lite ? 0xFFFFFFu : 0x141416u), 5); r(34, 31, 4, 4, U.B(0xFF5F57), 2); r(22, 31, 4, 4, U.B(0xFEBC2E), 2); r(28, 31, 4, 4, U.B(0x28C840), 2);
         g.Clip = new RectangleGeometry(new Rect(0, 0, 68, 46), 7, 7); return g;
     }
     // The rainbow circle: any color.
