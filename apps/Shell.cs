@@ -120,7 +120,7 @@ class MacWin : Window
         wall.CornerRadius = lr; g.Children.Add(wall); left = U.Dyn(new Border { CornerRadius = lr, BorderThickness = new Thickness(0, 0, 1, 0), Child = LeftSide }, Border.BackgroundProperty, "SideBg"); U.Dyn(left, Border.BorderBrushProperty, "Line"); g.Children.Add(left);
         Grid.SetColumn(RightSide, 1); g.Children.Add(RightSide);
 
-        var lights = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(16, 17, 0, 0), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var lights = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(15, 16, 0, 0), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         // On the left like a Mac, in Windows' order: minimize, zoom, close.
         lights.Children.Add(Light(0xFEBC2E, "M2.6,6L9.4,6", "Minimize", () => WindowState = WindowState.Minimized));
         lights.Children.Add(Light(0x28C840, "M2.9,2.9L6.1,2.9L2.9,6.1ZM9.1,9.1L5.9,9.1L9.1,5.9Z", "Zoom", Zoom));
@@ -185,9 +185,10 @@ class MacWin : Window
 
     static Button Light(uint c, string sign, string name, Action a)
     {
-        var g = new Grid { Width = 14, Height = 14 }; g.Children.Add(new Ellipse { Fill = U.B(c) });
-        g.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse(sign), Stroke = sign.Contains("Z") ? null : U.B(0x280A00, 165), Fill = sign.Contains("Z") ? U.B(0x002800, 165) : null, StrokeThickness = 1.35, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Opacity = 0, Margin = new Thickness(1) });
-        var b = new Button { Style = (Style)U.Res["Bare"], Content = g, Margin = new Thickness(0, 0, 9, 0) }; AutomationProperties.SetName(b, name); b.Click += (s, e) => a(); return b;
+        // A pixel of room round the 14px circle: at 125% and 150% scaling its edge would be cut off.
+        var g = new Grid { Width = 16, Height = 16 }; g.Children.Add(new Ellipse { Fill = U.B(c), Width = 14, Height = 14 });
+        g.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse(sign), Stroke = sign.Contains("Z") ? null : U.B(0x280A00, 165), Fill = sign.Contains("Z") ? U.B(0x002800, 165) : null, StrokeThickness = 1.35, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Opacity = 0, Margin = new Thickness(2) });
+        var b = new Button { Style = (Style)U.Res["Bare"], Content = g, Margin = new Thickness(0, 0, 7, 0) }; AutomationProperties.SetName(b, name); b.Click += (s, e) => a(); return b;
     }
     protected static Button Tool(int glyph, string name, Action a, double size = 13)
     {
