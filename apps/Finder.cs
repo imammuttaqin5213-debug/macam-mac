@@ -27,7 +27,11 @@ static class Start
     [STAThread]
     static int Main(string[] a)
     {
-        return App.Run(a, "Finder", arg => { var w = new FinderWin(); App.Win = w; w.Go(arg == "" ? "recents" : arg); return w; }, dir =>
+        // --pick=<file>: another app wants files, as its Open dialog; the paths go there, one a line.
+        Func<string, string> opt = k => a.Where(x => x.StartsWith("--" + k + "=")).Select(x => x.Substring(k.Length + 3)).FirstOrDefault();
+        FinderWin.PickOut = opt("pick"); FinderWin.PickMany = a.Contains("--multi"); FinderWin.PickDirs = a.Contains("--folders"); FinderWin.PickTitle = opt("title");
+        var ext = opt("types"); if (!string.IsNullOrEmpty(ext) && !ext.Split(';').Any(x => x == "*" || x == "*.*")) FinderWin.PickExt = ext.Split(';').Select(x => x.Trim().TrimStart('*')).Where(x => x.StartsWith(".")).ToArray();
+        return App.Run(a, "Finder", arg => { var w = new FinderWin(); App.Win = w; w.Go(arg == "" || (FinderWin.PickOut != null && !Directory.Exists(arg)) ? "recents" : arg); return w; }, dir =>
         {
             var w = (FinderWin)App.Win; w.SelfCheck(dir);
         });
@@ -81,6 +85,7 @@ class FinderWin : MacWin
     readonly List<string> hist = new List<string>(); readonly Button back, fwd, share, tag; int at = -1, run; bool quiet, list; string sort = "Name", cat = "All"; bool down;
     List<It> all = new List<It>(); FileSystemWatcher watch; readonly DispatcherTimer again = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }, typing = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
     const string Me = @"HKCU\Software\MacamMac";
+    public static string PickOut, PickTitle; public static bool PickMany, PickDirs; public static string[] PickExt; Button pickOk;
     static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     static string F(Environment.SpecialFolder f) { return Environment.GetFolderPath(f); }
     static string Downloads { get { var p = Environment.ExpandEnvironmentVariables(Reg.Str(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", "{374DE290-123F-4565-9164-39C4925E467B}")); return p != "" ? p : IOPath.Combine(Home, "Downloads"); } }
@@ -106,7 +111,7 @@ class FinderWin : MacWin
         var foot = new DockPanel { Margin = new Thickness(14, 3, 14, 4), Height = 22 }; DockPanel.SetDock(size, Side.Right); AutomationProperties.SetName(size, "Icon size"); foot.Children.Add(size); foot.Children.Add(status); status.HorizontalAlignment = HorizontalAlignment.Center; status.Margin = new Thickness(90, 0, 0, 0);
         var footLine = U.Dyn(new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = foot }, Border.BorderBrushProperty, "Line");
         DockPanel.SetDock(bar, Side.Top); DockPanel.SetDock(footLine, Side.Bottom); DockPanel.SetDock(pills, Side.Top); DockPanel.SetDock(heads, Side.Top);
-        RightSide.Children.Add(bar); RightSide.Children.Add(footLine); RightSide.Children.Add(pills); RightSide.Children.Add(heads); RightSide.Children.Add(files);
+        RightSide.Children.Add(bar); if (PickOut != null) RightSide.Children.Add(PickBar()); RightSide.Children.Add(footLine); RightSide.Children.Add(pills); RightSide.Children.Add(heads); RightSide.Children.Add(files);
         ScrollViewer.SetHorizontalScrollBarVisibility(files, ScrollBarVisibility.Disabled);
         size.ValueChanged += (s, e) => { foreach (ListBoxItem i in files.Items) { var c = i.Content as FrameworkElement; if (c != null && !list) Fit(i); } };
         size.PreviewMouseLeftButtonUp += (s, e) => Reg.Set(Me, "finderSize", (int)size.Value); size.LostKeyboardFocus += (s, e) => Reg.Set(Me, "finderSize", (int)size.Value);
@@ -276,6 +281,7 @@ class FinderWin : MacWin
             if (cat != "All") l = l.Where(i => Cat(i.Name) == cat);
         }
         pills.Visibility = apps ? Visibility.Visible : Visibility.Collapsed;
+        if (PickOut != null) l = l.Where(i => i.Dir || i.Drive || (!PickDirs && i.App == null && (PickExt == null || PickExt.Any(x => i.Path.EndsWith(x, StringComparison.OrdinalIgnoreCase)))));
         Comparison<string> name = StrCmp; Func<It, string> key = i => i.Name; bool dated = Here == "recents" && sort == "Name";
         l = dated ? l.OrderByDescending(i => i.Mod) : sort == "Kind" ? l.OrderBy(i => Kind(i)).ThenBy(key, Nat) : sort == "Date Modified" ? l.OrderByDescending(i => i.Mod) : sort == "Size" ? l.OrderByDescending(i => i.Size) : l.OrderBy(i => i.Dir ? 0 : 1).ThenBy(key, Nat);
         if (down) l = l.Reverse(); var todo = l.ToList(); int my = run;
@@ -409,9 +415,36 @@ class FinderWin : MacWin
         m.Items.Add(Mi("as Icons", () => View(false), "Ctrl+1", !list)); m.Items.Add(Mi("as List", () => View(true), "Ctrl+2", list)); m.Items.Add(new Separator()); foreach (var x in new[] { "Name", "Kind", "Date Modified", "Size" }) { var k = x; m.Items.Add(Mi("Sort by " + k, () => Sort(k), null, sort == k)); } return m;
     }
 
+    // ---- Picking for another app ------------------------------------------------
+    UIElement PickBar()
+    {
+        Title = PickTitle ?? (PickDirs ? "Choose a Folder" : "Open"); Topmost = true;
+        // Marks the window for the dock's App Lock, which leaves pickers open (the user's choice).
+        SourceInitialized += (s, e) => SetPropW(new System.Windows.Interop.WindowInteropHelper(this).Handle, "MacamPicker", (IntPtr)1);
+        var cancel = U.Btn("Cancel", Close); pickOk = U.Btn(PickDirs ? "Choose" : "Open", Choose, true);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(14, 8, 14, 10) };
+        cancel.Margin = new Thickness(0, 0, 8, 0); row.Children.Add(cancel); row.Children.Add(pickOk);
+        var b = U.Dyn(new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = row }, Border.BorderBrushProperty, "Line"); DockPanel.SetDock(b, Side.Bottom);
+        PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape && !(e.OriginalSource is TextBox)) { Close(); e.Handled = true; } };
+        files.SelectionMode = PickMany ? SelectionMode.Extended : SelectionMode.Single;
+        return b;
+    }
+    List<string> Picked()
+    {
+        var l = Sel().Where(i => i.App == null && Here != "trash").ToList();
+        if (PickDirs) { var d = l.Where(i => i.Dir || i.Drive).Select(i => i.Path).ToList(); return d.Count > 0 ? d : Folder != null ? new List<string> { Folder } : d; }
+        return l.Where(i => !i.Dir && !i.Drive && File.Exists(i.Path)).Select(i => i.Path).Take(PickMany ? int.MaxValue : 1).ToList();
+    }
+    void Choose()
+    {
+        var l = Picked(); if (l.Count == 0) return;
+        U.Try(() => { File.WriteAllLines(PickOut, l, new System.Text.UTF8Encoding(false)); Close(); });
+    }
+
     void Open()
     {
-        var l = Sel().ToList(); if (l.Count == 0 || Here == "trash") return; if (l.Count == 1 && l[0].Dir) { Go(l[0].Path); return; }
+        var l = Sel().ToList(); if (l.Count == 0 || Here == "trash") return; if (l.Count == 1 && (l[0].Dir || l[0].Drive)) { Go(l[0].Path); return; }
+        if (PickOut != null) { Choose(); return; }
         foreach (var i in l.Take(15))
         {
             if (i.App != null && i.App.Contains("immersivecontrolpanel") && File.Exists(IOPath.Combine(App.Dir, "System Settings.exe"))) { U.Open(IOPath.Combine(App.Dir, "System Settings.exe")); continue; } if (i.App != null) { U.Open("explorer.exe", @"shell:AppsFolder\" + i.App); continue; } if (i.Dir) { continue; }

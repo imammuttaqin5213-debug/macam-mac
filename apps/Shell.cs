@@ -42,8 +42,8 @@ static class App
     public static int Run(string[] a, string name, Func<string, MacWin> make, Action<string> shots)
     {
         string arg = a.FirstOrDefault(x => !x.StartsWith("--")) ?? "", dir = a.Where(x => x.StartsWith("--shots=")).Select(x => x.Substring(8)).FirstOrDefault();
-        Testing = dir != null; bool first; var one = new Mutex(true, "Macam" + name.Replace(" ", ""), out first);
-        if (!first && !Testing)
+        Testing = dir != null; bool first, pick = a.Any(x => x.StartsWith("--pick=")); var one = new Mutex(!pick, "Macam" + name.Replace(" ", ""), out first);   // A picker for another app stands apart.
+        if (!first && !Testing && !pick)
         {
             for (int i = 0; i < 20; i++, Thread.Sleep(100)) // The first one may still be starting.
             {
@@ -98,7 +98,7 @@ class MacWin : Window
     public const double Edge = 26;
     const string Pers = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
-    [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool SetPropW(IntPtr h, string n, IntPtr v);
+    [DllImport("user32", CharSet = CharSet.Unicode)] protected static extern bool SetPropW(IntPtr h, string n, IntPtr v);
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int H, int f);
 
     // side 0: one pane, all of it in LeftSide.
