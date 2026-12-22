@@ -2,6 +2,35 @@
 
 A macOS Tahoe style desktop for Windows 11, built on [Windhawk](https://windhawk.net).
 
+![The desktop: menu bar, Dynamic Island, clock, Spotlight field, widgets and Control Center](screenshots/desktop.png)
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Dock with app names on hover](screenshots/dock.png) | ![Minimizing into the Dock with the genie](screenshots/genie-minimize.png) |
+| Dock: app names on hover | Minimize into the Dock |
+| ![Appearance in Dark mode](screenshots/settings-appearance.png) | ![Appearance in Light mode](screenshots/settings-appearance-light.png) |
+| System Settings: Appearance, dark | Appearance, light |
+| ![Desktop and Dock settings](screenshots/settings-dock.png) | ![Dynamic Island settings](screenshots/settings-dynamic-island.png) |
+| Desktop and Dock | Dynamic Island |
+| ![Control Center and menu bar settings](screenshots/settings-control-center.png) | ![Separate Spotlight and Siri switches](screenshots/settings-siri.png) |
+| Control Center | Apple Intelligence and Siri: Spotlight and Siri switches |
+| ![Spotlight settings](screenshots/settings-spotlight.png) | ![Transparency and effects](screenshots/settings-effects.png) |
+| Spotlight | Transparency and effects |
+| ![Wallpaper](screenshots/settings-wallpaper.png) | ![Activity Monitor](screenshots/activity-monitor.png) |
+| Wallpaper | Activity Monitor |
+| ![Calculator](screenshots/calculator.png) | ![Scientific calculator](screenshots/calculator-scientific.png) |
+| Calculator | Scientific |
+| ![Calendar month](screenshots/calendar-month.png) | ![Calendar week](screenshots/calendar-week.png) |
+| Calendar: month | Week |
+| ![World clock](screenshots/clock-world.png) | ![Timers](screenshots/clock-timers.png) |
+| Clock: world clock | Timers |
+| ![Reminders](screenshots/reminders.png) | ![Notes](screenshots/notes.png) |
+| Reminders | Notes |
+
+The app pictures come from each app's self-check (`--shots`), which shows sample data. The Wi-Fi name in the desktop pictures is pixelated.
+
 ## What is here
 
 | Folder | What it holds |
