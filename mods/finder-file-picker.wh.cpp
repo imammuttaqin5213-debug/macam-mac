@@ -40,6 +40,7 @@ is missing, or can't start, Windows' own dialog opens as before.
 #include <commdlg.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -164,6 +165,17 @@ bool RunFinder(HWND owner, std::wstring const& title, std::wstring const& types,
     return true;
 }
 
+class Picker;
+// The real dialog each Picker stands in for: an app can reach it behind the Picker
+// (asking for Customize, then back for the dialog), so its Show and results are
+// sent to the Picker too (see PatchRealDialog).
+std::mutex g_pickLock;
+std::vector<std::pair<IFileOpenDialog*, Picker*>> g_pickers;
+thread_local bool g_realShowing = false;  // The Picker itself shows the real dialog.
+void Track(IFileOpenDialog* real, Picker* p);
+void PatchRealDialog(IFileOpenDialog* real);
+ULONG RealRefs(IFileOpenDialog* real);
+
 // Stands in for Windows' Open dialog: everything goes to the real one,
 // except showing it and what was chosen.
 class Picker : public IFileOpenDialog {
@@ -177,8 +189,13 @@ class Picker : public IFileOpenDialog {
     bool ours_ = false;
 
    public:
-    explicit Picker(IFileOpenDialog* inner) : inner_(inner) {}
+    explicit Picker(IFileOpenDialog* inner) : inner_(inner) {
+        PatchRealDialog(inner);
+        Track(inner, this);
+    }
+    bool Ours() const { return ours_; }
     virtual ~Picker() {
+        Track(inner_, nullptr);
         for (auto& e : events_) e.first->Release();
         for (auto id : ids_) ILFree(id);
         inner_->Release();
@@ -204,8 +221,11 @@ class Picker : public IFileOpenDialog {
     STDMETHODIMP_(ULONG) Release() override {
         LONG r = InterlockedDecrement(&refs_);
         if (!r) delete this;
+        // Only the list's hold is left and nobody else has the real dialog: let go.
+        else if (r == 1 && RealRefs(inner_) == 1) return Release();
         return r;
     }
+    LONG Refs() const { return refs_; }
 
     // IModalWindow
     STDMETHODIMP Show(HWND owner) override {
@@ -229,7 +249,10 @@ class Picker : public IFileOpenDialog {
         std::vector<std::wstring> got;
         if (!RunFinder(owner, title_, types, start, (o & FOS_ALLOWMULTISELECT) != 0,
                        (o & FOS_PICKFOLDERS) != 0, &got)) {
-            return inner_->Show(owner);
+            g_realShowing = true;
+            HRESULT hr = inner_->Show(owner);
+            g_realShowing = false;
+            return hr;
         }
         chosen_ = got;
         for (auto id : ids_) ILFree(id);
@@ -339,6 +362,107 @@ class Picker : public IFileOpenDialog {
         return ours_ ? GetResults(a) : inner_->GetSelectedItems(a);
     }
 };
+
+void Track(IFileOpenDialog* real, Picker* p) {
+    std::lock_guard<std::mutex> lock(g_pickLock);
+    for (auto it = g_pickers.begin(); it != g_pickers.end(); ++it) {
+        if (it->first == real) {
+            g_pickers.erase(it);
+            break;
+        }
+    }
+    if (p) {
+        p->AddRef();  // Lives as long as the real dialog is used, through either door.
+        g_pickers.push_back({real, p});
+    }
+}
+
+Picker* PickerOf(IFileOpenDialog* real) {
+    std::lock_guard<std::mutex> lock(g_pickLock);
+    for (auto& e : g_pickers) {
+        if (e.first == real) {
+            e.second->AddRef();
+            return e.second;
+        }
+    }
+    return nullptr;
+}
+
+// Slots in the real dialog's IFileOpenDialog table.
+const int kAddRef = 1, kRelease = 2, kShow = 3, kResult = 20, kResults = 27;
+using Ref_t = ULONG(STDMETHODCALLTYPE*)(IFileOpenDialog*);
+Ref_t g_addRef, g_release;
+using Show_t = HRESULT(STDMETHODCALLTYPE*)(IFileOpenDialog*, HWND);
+using Result_t = HRESULT(STDMETHODCALLTYPE*)(IFileOpenDialog*, IShellItem**);
+using Results_t = HRESULT(STDMETHODCALLTYPE*)(IFileOpenDialog*, IShellItemArray**);
+void** g_table = nullptr;
+Show_t g_show;
+Result_t g_result;
+Results_t g_results;
+
+HRESULT STDMETHODCALLTYPE RealShow_Hook(IFileOpenDialog* self, HWND owner) {
+    Picker* p = g_realShowing ? nullptr : PickerOf(self);
+    if (!p) return g_show(self, owner);
+    HRESULT hr = p->Show(owner);
+    p->Release();
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE RealResult_Hook(IFileOpenDialog* self, IShellItem** i) {
+    Picker* p = PickerOf(self);
+    HRESULT hr = p && p->Ours() ? p->GetResult(i) : g_result(self, i);
+    if (p) p->Release();
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE RealResults_Hook(IFileOpenDialog* self, IShellItemArray** a) {
+    Picker* p = PickerOf(self);
+    HRESULT hr = p && p->Ours() ? p->GetResults(a) : g_results(self, a);
+    if (p) p->Release();
+    return hr;
+}
+
+ULONG RealRefs(IFileOpenDialog* real) {
+    g_addRef(real);
+    return g_release(real);
+}
+
+ULONG STDMETHODCALLTYPE RealRelease_Hook(IFileOpenDialog* self) {
+    const ULONG n = g_release(self);
+    if (n == 1) {  // Only a Picker still holds it: the app is done with both.
+        Picker* p = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_pickLock);
+            for (auto& e : g_pickers) {
+                if (e.first == self) p = e.second;
+            }
+        }
+        if (p && p->Refs() == 1) p->Release();
+    }
+    return n;
+}
+
+void SetSlots(void* release, void* show, void* result, void* results) {
+    DWORD old;
+    if (!VirtualProtect(g_table, (kResults + 1) * sizeof(void*), PAGE_READWRITE, &old)) return;
+    g_table[kRelease] = release;
+    g_table[kShow] = show;
+    g_table[kResult] = result;
+    g_table[kResults] = results;
+    VirtualProtect(g_table, (kResults + 1) * sizeof(void*), old, &old);
+}
+
+void PatchRealDialog(IFileOpenDialog* real) {
+    static std::once_flag once;
+    std::call_once(once, [real] {
+        void** t = *(void***)real;
+        g_addRef = (Ref_t)t[kAddRef];
+        g_release = (Ref_t)t[kRelease];
+        g_show = (Show_t)t[kShow];
+        g_result = (Result_t)t[kResult];
+        g_results = (Results_t)t[kResults];
+        g_table = t;
+        SetSlots((void*)RealRelease_Hook, (void*)RealShow_Hook, (void*)RealResult_Hook, (void*)RealResults_Hook);
+    });
+}
 
 using CoCreateInstance_t = HRESULT(WINAPI*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
 CoCreateInstance_t CoCreateInstance_Orig;
@@ -519,4 +643,8 @@ BOOL Wh_ModInit() {
         }
     }
     return TRUE;
+}
+
+void Wh_ModUninit() {
+    if (g_table) SetSlots((void*)g_release, (void*)g_show, (void*)g_result, (void*)g_results);  // Put the real dialog back.
 }

@@ -1,4 +1,4 @@
-// Finder: the files of this computer in a Mac window. Copying, moving and deleting is done by
+﻿// Finder: the files of this computer in a Mac window. Copying, moving and deleting is done by
 // Windows' own shell, so its questions and Undo work, and deleted files go to the Recycle Bin.
 using System;
 using System.Collections.Generic;
@@ -207,7 +207,8 @@ class FinderWin : MacWin
     static It PathIt(string p) { return Directory.Exists(p) ? FileIt(new DirectoryInfo(p)) : File.Exists(p) ? FileIt(new FileInfo(p)) : null; }
     // As in File Explorer: hidden files only when it shows them too.
     static readonly FileAttributes Unseen = Reg.Int(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "Hidden", 2) == 1 ? FileAttributes.System : FileAttributes.Hidden | FileAttributes.System;
-    static bool Shown(FileSystemInfo f) { return (f.Attributes & Unseen) == 0; }
+    // Like macOS, names starting with a dot (apps' settings folders) stay out of sight unless hidden files are shown.
+    static bool Shown(FileSystemInfo f) { return (f.Attributes & Unseen) == 0 && ((Unseen & FileAttributes.Hidden) == 0 || !f.Name.StartsWith(".")); }
     static List<It> Read(string p, string q, Func<bool> stop)
     {
         if (p == "apps") return Win.Apps().Where(a => !a.Key.StartsWith("http", StringComparison.OrdinalIgnoreCase)).Select(a => new It { App = a.Key, Path = a.Key, Name = a.Value, Kind = "Application" }).ToList();
