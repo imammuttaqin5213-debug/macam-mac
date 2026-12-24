@@ -1,4 +1,4 @@
-// Calculator: Basic, Scientific, Programmer and Convert.
+﻿// Calculator: Basic, Scientific, Programmer and Convert.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -15,7 +15,7 @@ using Side = System.Windows.Controls.Dock;
 static class Start
 {
     [STAThread]
-    static int Main(string[] a) { return App.Run(a, "Calculator", x => { var w = new CalcWin(); App.Win = w; return w; }, dir => ((CalcWin)App.Win).Check(dir)); }
+    static int Main(string[] a) { U.RefDark = true; U.WinTone = 0x24292C; return App.Run(a, "Calculator", x => { var w = new CalcWin(); App.Win = w; return w; }, dir => ((CalcWin)App.Win).Check(dir)); }
 }
 
 // Reads "12+3×4" and works it out in the usual order.
@@ -73,17 +73,18 @@ class Sum
             case "ln(": return Math.Log(v); case "log₂(": return Math.Log(v, 2); case "log₁₀(": return Math.Log10(v); case "√(": return Math.Sqrt(v); default: return v < 0 ? -Math.Pow(-v, 1.0 / 3) : Math.Pow(v, 1.0 / 3);
         }
     }
+    public static bool Commas = true;
     public static string Show(double v)
     {
         if (double.IsNaN(v)) return "Not a number"; if (double.IsInfinity(v)) return "Undefined"; if (v == 0) return "0"; var a = Math.Abs(v);
-        return a >= 1e16 || a < 1e-7 ? v.ToString("0.##########E+0", K.Loc) : ((decimal)v).ToString("#,0.###############", K.Loc);
+        return a >= 1e16 || a < 1e-7 ? v.ToString("0.##########E+0", K.Loc) : ((decimal)v).ToString(Commas ? "#,0.###############" : "0.###############", K.Loc);
     }
     public static string Raw(double v) { var a = Math.Abs(v); var t = v == 0 ? "0" : a >= 1e16 || a < 1e-7 ? v.ToString("0.##############E+0", CultureInfo.InvariantCulture).Replace("E+", "E") : ((decimal)v).ToString("0.###############", CultureInfo.InvariantCulture); return t.Replace('-', '−'); }
     // The digits grouped as this computer writes numbers.
     public static string Pretty(string x)
     {
         var nf = K.Loc.NumberFormat;
-        return Regex.Replace(x, @"\d+(\.\d*)?", m => { var p = m.Value.Split('.'); if (m.Index > 0 && x[m.Index - 1] == 'E' || p[0].Length > 28) return m.Value; var w = decimal.Parse(p[0], CultureInfo.InvariantCulture).ToString("#,0", K.Loc); return p.Length > 1 ? w + nf.NumberDecimalSeparator + p[1] : w; });
+        return Regex.Replace(x, @"\d+(\.\d*)?", m => { var p = m.Value.Split('.'); if (m.Index > 0 && x[m.Index - 1] == 'E' || p[0].Length > 28) return m.Value; var w = decimal.Parse(p[0], CultureInfo.InvariantCulture).ToString(Commas ? "#,0" : "0", K.Loc); return p.Length > 1 ? w + nf.NumberDecimalSeparator + p[1] : w; });
     }
 }
 
@@ -92,7 +93,7 @@ class CalcWin : MacWin
     string ex = "", before = ""; bool done, deg = true, second; int mode, bits = 10, unitKind, from, to = 1; double mem; string bad;
     long acc; string op = "", word = "0"; bool fresh = true;   // Programmer
     readonly List<KeyValuePair<string, string>> tape = new List<KeyValuePair<string, string>>();
-    readonly DockPanel body = new DockPanel(); TextBlock big, small; Panel conv;
+    readonly DockPanel body = new DockPanel(); TextBlock big, small; Panel conv, bin; bool rpn, lift; string typed = ""; readonly List<double> st = new List<double>(); bool Rpn { get { return rpn && mode < 2; } }
 
     static readonly string[] Kinds = { "Length", "Weight", "Temperature", "Area", "Volume", "Speed", "Time", "Data", "Energy", "Pressure" };
     static readonly string[][] Units = {
@@ -109,16 +110,16 @@ class CalcWin : MacWin
 
     public CalcWin() : base("Calculator", "calculator.png", 236, 420, 0)
     {
-        App.Win = this; Fixed = true; MinWidth = 0; LeftSide.Children.Add(body); mode = App.Testing ? 0 : Reg.Int(@"HKCU\Software\MacamMac", "calcMode", 0); if (mode < 0 || mode > 3) mode = 0; Build();
+        App.Win = this; Fixed = true; MinWidth = 0; Plain(); rpn = !App.Testing && Reg.Int(@"HKCU\Software\MacamMac", "calcRpn", 0) != 0; Sum.Commas = App.Testing || Reg.Int(@"HKCU\Software\MacamMac", "calcCommas", 1) != 0; LeftSide.Children.Add(body); mode = App.Testing ? 0 : Reg.Int(@"HKCU\Software\MacamMac", "calcMode", 0); if (mode < 0 || mode > 3) mode = 0; Build();
         PreviewTextInput += (s, e) => { foreach (var c in e.Text) Typed(c); e.Handled = true; };
         PreviewKeyDown += (s, e) =>
         {
             bool c = Keyboard.Modifiers == ModifierKeys.Control; e.Handled = true;
-            if (c && e.Key >= Key.D1 && e.Key <= Key.D4) Mode(e.Key - Key.D1); else if (c && e.Key == Key.C) Copy(); else if (c && e.Key == Key.V) Paste(); else if (e.Key == Key.Back) Press("⌫"); else if (e.Key == Key.Escape || e.Key == Key.Delete) Press("AC"); else if (e.Key == Key.Enter) Press("="); else e.Handled = false;
+            if (c && e.Key >= Key.D1 && e.Key <= Key.D4) Mode(e.Key - Key.D1); else if (c && e.Key == Key.R && mode < 2) { rpn = !rpn; Reg.Set(@"HKCU\Software\MacamMac", "calcRpn", rpn ? 1 : 0); Build(); } else if (c && e.Key == Key.C) Copy(); else if (c && e.Key == Key.V) Paste(); else if (e.Key == Key.Back) Press("⌫"); else if (e.Key == Key.Escape || e.Key == Key.Delete) Press("AC"); else if (e.Key == Key.Enter) Press("="); else e.Handled = false;
         };
     }
-    void Copy() { try { Clipboard.SetText(big.Text); } catch (System.Runtime.InteropServices.COMException) { } }
-    void Paste() { var t = Clipboard.ContainsText() ? Clipboard.GetText().Trim() : ""; double v; if (mode != 2 && t.Length < 40 && double.TryParse(t, NumberStyles.Any, K.Loc, out v)) { if (done) ex = ""; done = false; ex += Sum.Raw(v); Draw(); } }
+    void Copy() { try { Clipboard.SetText(Rpn ? rows[3].Text : big.Text); } catch (System.Runtime.InteropServices.COMException) { } }
+    void Paste() { var t = Clipboard.ContainsText() ? Clipboard.GetText().Trim() : ""; double v; if (mode != 2 && t.Length < 40 && double.TryParse(t, NumberStyles.Any, K.Loc, out v)) { if (Rpn) { if (lift || st.Count == 0) st.Insert(0, v); else st[0] = v; typed = ""; lift = true; Draw(); return; } if (done) ex = ""; done = false; ex += Sum.Raw(v); Draw(); } }
     void Typed(char c)
     {
         if (c == '.' || c == ',') Press("."); else if (c == '*' || c == 'x') Press("×"); else if (c == '/' || c == ':') Press("÷"); else if (c == '-') Press("−"); else if (c == '=') Press("=");
@@ -129,33 +130,60 @@ class CalcWin : MacWin
 
     void Build()
     {
-        body.Children.Clear(); double w = mode == 1 ? 548 : mode == 2 ? 330 : 236, h = mode == 2 ? 430 : mode == 3 ? 540 : mode == 1 ? 390 : 400; Fix(w + 2 * Edge, h + 2 * Edge);
-        TopBar.Children.Clear(); var hist = Tool(0xE81C, "History", () => { }); hist.HorizontalAlignment = HorizontalAlignment.Right; hist.Margin = new Thickness(0, 8, 8, 0); hist.Click += (s, e) => K.Drop(hist, Tape()); TopBar.Children.Add(hist);
-        big = U.T("0", 40); big.HorizontalAlignment = HorizontalAlignment.Right; big.TextTrimming = TextTrimming.None; small = U.T("", 15, false, "Text2"); small.HorizontalAlignment = HorizontalAlignment.Right; small.TextTrimming = TextTrimming.None;
-        var bb = new Viewbox { Child = big, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right, Height = 50 }; var sb = new Viewbox { Child = small, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right, Height = 20 };
-        var disp = new StackPanel { Margin = new Thickness(16, 0, 16, 8) }; disp.Children.Add(sb); disp.Children.Add(bb); DockPanel.SetDock(disp, Side.Top); body.Children.Add(disp); conv = null;
-        if (mode == 3) { conv = new StackPanel { Margin = new Thickness(12, 0, 12, 10) }; DockPanel.SetDock(conv, Side.Top); body.Children.Add(conv); Conv(); }
-        if (mode == 2) { var t = K.Tabs(new[] { "8", "10", "16" }, bits == 8 ? 0 : bits == 10 ? 1 : 2, i => { var v = Val(); bits = new[] { 8, 10, 16 }[i]; word = Txt(v); Build(); }); t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 0, 0, 10); DockPanel.SetDock(t, Side.Top); body.Children.Add(t); }
-        string[] keys; int cols;
-        if (mode == 2) { cols = 6; keys = "AND OR D E F AC|NOR XOR A B C ÷|<< >> 7 8 9 ×|X<<Y X>>Y 4 5 6 −|NOT NEG 1 2 3 +|⌫ mode FF 0 00 =".Split('|', ' '); }
+        body.Children.Clear(); double w = mode == 1 ? 640 : mode == 2 ? 392 : 272, h = mode == 2 ? 556 : mode == 3 ? 566 : mode == 1 ? 392 : 424; if (Rpn) h += mode == 1 ? 76 : 82; Fix(w + 2 * Edge, h + 2 * Edge);
+        TopBar.Children.Clear(); Button hist = null, md = null; hist = Tool(0xE81C, "History", () => K.Drop(hist, Tape()), 14); md = Tool(0xE8EF, "Change mode", () => K.Drop(md, Modes()), 14); var tb = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 9, 10, 0) }; tb.Children.Add(hist); var mb = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Background = U.B(0x181B1D), Child = md, Margin = new Thickness(4, 0, 0, 0) }; tb.Children.Add(mb); TopBar.Children.Add(tb);
+        big = U.T("0", 40); big.HorizontalAlignment = HorizontalAlignment.Right; big.TextTrimming = TextTrimming.None; small = U.T("", 15, false, "Text2"); small.HorizontalAlignment = HorizontalAlignment.Right; small.TextTrimming = TextTrimming.None; conv = bin = null; rows = null;
+        if (Rpn) Stack();
         else
         {
-            cols = mode == 1 ? 10 : 4; var basic = "AC ± % ÷|7 8 9 ×|4 5 6 −|1 2 3 +|mode 0 . =".Split('|');
-            var sci = (second ? "( ) mc m+ m− mr|2nd x² x³ yˣ x! 2ˣ|1/x √x ∛x ʸ√x logᵧ log₂|Rand sin⁻¹ cos⁻¹ tan⁻¹ e EE|⌫ sinh⁻¹ cosh⁻¹ tanh⁻¹ π Rad" : "( ) mc m+ m− mr|2nd x² x³ xʸ eˣ 10ˣ|1/x √x ∛x ʸ√x ln log₁₀|x! sin cos tan e EE|Rand sinh cosh tanh π Rad").Split('|');
+            var bb = new Viewbox { Child = big, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right, Height = 50 }; var sb = new Viewbox { Child = small, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right, Height = 20 };
+            var disp = new StackPanel { Margin = new Thickness(18, 0, 18, 8) }; disp.Children.Add(sb); disp.Children.Add(bb); DockPanel.SetDock(disp, Side.Top); body.Children.Add(disp);
+        }
+        if (mode == 3) { conv = new StackPanel { Margin = new Thickness(18, 0, 18, 10) }; DockPanel.SetDock(conv, Side.Top); body.Children.Add(conv); Conv(); }
+        if (mode == 2) { bin = new StackPanel { Margin = new Thickness(18, 0, 18, 8) }; DockPanel.SetDock(bin, Side.Top); body.Children.Add(bin); var t = K.Tabs(new[] { "8", "10", "16" }, bits == 8 ? 0 : bits == 10 ? 1 : 2, i => { var v = Val(); bits = new[] { 8, 10, 16 }[i]; word = Txt(v); Build(); }); t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 0, 0, 10); DockPanel.SetDock(t, Side.Top); body.Children.Add(t); }
+        string[] keys; int cols;
+        if (mode == 2) { cols = 6; keys = "AND OR D E F AC|NOR XOR A B C ÷|<< >> 7 8 9 ×|X<<Y X>>Y 4 5 6 −|NOT NEG 1 2 3 +|⌫ BIN FF 0 00 =".Split('|', ' '); }
+        else
+        {
+            cols = mode == 1 ? 10 : 4; var basic = (Rpn ? "⌫ C % ÷|7 8 9 ×|4 5 6 −|1 2 3 +|± 0 . enter" : "⌫ AC % ÷|7 8 9 ×|4 5 6 −|1 2 3 +|± 0 . =").Split('|');
+            var sci = (second ? "( ) mc m+ m− mr|2nd x² x³ xʸ yˣ 2ˣ|1/x √x ∛x ʸ√x logᵧ log₂|x! sin⁻¹ cos⁻¹ tan⁻¹ e EE|Rand sinh⁻¹ cosh⁻¹ tanh⁻¹ π Rad" : "( ) mc m+ m− mr|2nd x² x³ xʸ eˣ 10ˣ|1/x √x ∛x ʸ√x ln log₁₀|x! sin cos tan e EE|Rand sinh cosh tanh π Rad").Split('|');
             keys = basic.SelectMany((b, i) => (mode == 1 ? sci[i].Split(' ') : new string[0]).Concat(b.Split(' '))).ToArray();
         }
-        var g = new System.Windows.Controls.Primitives.UniformGrid { Columns = cols, Margin = new Thickness(9, 0, 9, 10) }; foreach (var k in keys) g.Children.Add(KeyOf(k)); body.Children.Add(g); Draw();
+        var g = new System.Windows.Controls.Primitives.UniformGrid { Columns = cols, Margin = new Thickness(13, 0, 13, 14) }; foreach (var k in keys) g.Children.Add(KeyOf(k)); body.Children.Add(g); Draw();
     }
     FrameworkElement KeyOf(string k)
     {
-        bool op1 = "÷×−+=".Contains(k), top = k == "AC" || k == "±" || k == "%", dig = k.Length == 1 && (char.IsDigit(k[0]) || "ABCDEF.".Contains(k)) || k == "FF" || k == "00" || k == "mode"; bool off = false;
-        if (mode == 2 && dig && k != "mode") off = bits < 16 && k.Any(c => c >= 'A') || bits == 8 && k.Any(c => c == '8' || c == '9');
-        string face = k == "mode" ? "" : k == "." ? K.Loc.NumberFormat.NumberDecimalSeparator : k == "Rad" ? deg ? "Rad" : "Deg" : k == "AC" && ex != "" && !done && mode != 2 ? "⌫" : k;
-        FrameworkElement t = k == "mode" ? U.Icon(0xE8EF, 15, "Text") : U.T(face, op1 ? 21 : face.Length > 3 ? 11 : dig ? 18 : 14, op1); t.HorizontalAlignment = HorizontalAlignment.Center; if (op1) ((TextBlock)t).Foreground = Brushes.White;
-        var b = new Border { CornerRadius = new CornerRadius(24), Child = t, Margin = new Thickness(2.5), MinHeight = mode == 0 ? 47 : mode == 1 ? 42 : mode == 2 ? 38 : 40, MaxHeight = 150 }; if (op1) b.Background = U.B(0xFF9F0A); else U.Dyn(b, Border.BackgroundProperty, dig ? "Ctl" : "Track"); if (k == "2nd" && second) U.Dyn(b, Border.BackgroundProperty, "Bar");
-        Button x = null; x = K.Bare(b, k == "mode" ? "Change mode" : face == "⌫" ? "Delete" : face, () => { if (k == "mode") K.Drop(x, Modes()); else Press(face == "⌫" ? "⌫" : k); }); x.IsEnabled = !off; if (off) x.Opacity = .35; x.HorizontalContentAlignment = HorizontalAlignment.Stretch; x.VerticalContentAlignment = VerticalAlignment.Stretch; x.Focusable = false; return x;
+        bool op1 = k.Length == 1 && "÷×−+=".Contains(k) || k == "enter", top = k == "AC" || k == "C" || k == "%" || k == "⌫", dig = k.Length == 1 && (char.IsDigit(k[0]) || "ABDEF.±".Contains(k) || mode == 2 && k == "C") || k == "FF" || k == "00"; bool off = Rpn && (k == "(" || k == ")"); if (mode == 2 && k == "C") top = false;
+        if (mode == 2 && dig) off = bits < 16 && k.Any(c => c >= 'A' && c <= 'F') || bits == 8 && k.Any(c => c == '8' || c == '9');
+        string face = k == "." ? K.Loc.NumberFormat.NumberDecimalSeparator : k == "±" ? "+/−" : k == "Rad" ? deg ? "Rad" : "Deg" : k;
+        FrameworkElement t = k == "⌫" ? U.Icon(0xE750, 17, "Text") : U.T(face, op1 && k != "enter" ? 23 : face.Length > 3 ? 11.5 : dig && face.Length == 1 ? 20 : top ? 17 : 14, op1); t.HorizontalAlignment = HorizontalAlignment.Center; if (op1) ((TextBlock)t).Foreground = Brushes.White;
+        var b = new Border { CornerRadius = new CornerRadius(24), Child = t, Margin = new Thickness(3), MinHeight = 30, MaxHeight = 150, BorderBrush = U.B(0xFFFFFF, 28), BorderThickness = new Thickness(1), Background = U.B(op1 ? 0xFF8B00u : top ? 0x717576u : k == "2nd" && second ? 0x9A9D9Eu : dig ? 0x464B4Eu : 0x313437u) };
+        Button x = null; x = K.Bare(b, k == "⌫" ? "Delete" : k == "BIN" ? "Show or hide the bits" : face, () => Press(k)); x.IsEnabled = !off; if (off) x.Opacity = .4; x.HorizontalContentAlignment = HorizontalAlignment.Stretch; x.VerticalContentAlignment = VerticalAlignment.Stretch; x.Focusable = false; return x;
     }
-    ContextMenu Modes() { var n = new[] { "Basic", "Scientific", "Programmer", "Convert" }; return K.Menu(n.Select((t, i) => (object)K.Item(t, () => Mode(i), "Ctrl+" + (i + 1), i == mode)).ToArray()); }
+    // ---- RPN: numbers wait on a stack, an operation takes the last ones ----
+    TextBlock[] rows;
+    void Stack()
+    {
+        rows = new TextBlock[4]; var g = new Grid { Margin = new Thickness(16, 2, 13, 10) }; g.ColumnDefinitions.Add(new ColumnDefinition()); g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); var side = new[] { "x↔y", "R↓", "R↑", "drop" };
+        for (int i = 0; i < 4; i++) { g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(mode == 1 ? 34 : 36) }); var t = rows[i] = U.T("", 23); t.TextTrimming = TextTrimming.None; var v = new Viewbox { Child = t, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 4, 0) }; Grid.SetRow(v, i); g.Children.Add(v); if (i > 0) { var l = new Border { Height = 1, Background = U.B(0xFFFFFF, 40), VerticalAlignment = VerticalAlignment.Top }; Grid.SetRow(l, i); g.Children.Add(l); } var s = side[i]; var lt = U.T(s, 12); lt.HorizontalAlignment = HorizontalAlignment.Center; var b = K.Bare(new Border { Width = 54, Height = 27, CornerRadius = new CornerRadius(14), Background = U.B(0x313437), BorderBrush = U.B(0xFFFFFF, 28), BorderThickness = new Thickness(1), Child = lt }, new[] { "Swap x and y", "Roll down", "Roll up", "Drop" }[i], () => Press(s)); b.Focusable = false; b.Margin = new Thickness(10, 0, 0, 0); Grid.SetRow(b, i); Grid.SetColumn(b, 1); g.Children.Add(b); }
+        DockPanel.SetDock(g, Side.Top); body.Children.Add(g);
+    }
+    static readonly Dictionary<string, string> One = new Dictionary<string, string> { { "x²", "({0})^2" }, { "x³", "({0})^3" }, { "1/x", "1÷({0})" }, { "√x", "√({0})" }, { "∛x", "∛({0})" }, { "x!", "({0})!" }, { "eˣ", "e^({0})" }, { "10ˣ", "10^({0})" }, { "2ˣ", "2^({0})" } }, Two = new Dictionary<string, string> { { "+", "({1})+({0})" }, { "−", "({1})−({0})" }, { "×", "({1})×({0})" }, { "÷", "({1})÷({0})" }, { "xʸ", "({1})^({0})" }, { "yˣ", "({0})^({1})" }, { "ʸ√x", "({1})^(1÷({0}))" }, { "logᵧ", "ln({1})÷ln({0})" }, { "EE", "({1})×10^({0})" }, { "%", "({1})×({0})÷100" } };
+    void Rp(string k)
+    {
+        bad = null; Func<int, string> at = i => i < st.Count ? Sum.Raw(st[i]) : "0"; Action<double> push = v => { if (lift || st.Count == 0) st.Insert(0, v); else st[0] = v; typed = ""; lift = true; };
+        if (k.Length == 1 && (char.IsDigit(k[0]) || k == ".")) { if (typed == "") { if (lift || st.Count == 0) st.Insert(0, 0); lift = true; } if (k == "." && typed.Contains(".") || typed.Length > 18) return; typed = typed == "0" && k != "." ? k : (typed == "" && k == "." ? "0" : typed) + k; double v; double.TryParse(typed.Replace('−', '-'), NumberStyles.Any, CultureInfo.InvariantCulture, out v); st[0] = v; }
+        else if (k == "enter" || k == "=") { if (st.Count > 0) st.Insert(0, st[0]); typed = ""; lift = false; } else if (k == "⌫") { if (typed.Length > 1 && typed != "0") { typed = typed.Substring(0, typed.Length - 1); if (typed == "−") typed = "0"; double v; double.TryParse(typed.Replace('−', '-'), NumberStyles.Any, CultureInfo.InvariantCulture, out v); st[0] = v; } else if (st.Count > 0) { st[0] = 0; typed = ""; lift = false; } }
+        else if (k == "C" || k == "AC") { if (st.Count > 0 && (st[0] != 0 || typed != "")) st[0] = 0; else st.Clear(); typed = ""; lift = false; } else if (k == "±") { if (st.Count > 0) { st[0] = -st[0]; if (typed != "") typed = typed.StartsWith("−") ? typed.Substring(1) : "−" + typed; } }
+        else if (k == "x↔y") { if (st.Count > 1) { var v = st[0]; st[0] = st[1]; st[1] = v; } typed = ""; lift = true; } else if (k == "R↓") { if (st.Count > 1) { var v = st[0]; st.RemoveAt(0); st.Add(v); } typed = ""; lift = true; } else if (k == "R↑") { if (st.Count > 1) { var v = st[st.Count - 1]; st.RemoveAt(st.Count - 1); st.Insert(0, v); } typed = ""; lift = true; } else if (k == "drop") { if (st.Count > 0) st.RemoveAt(0); typed = ""; lift = true; }
+        else if (k == "2nd") { second = !second; Build(); return; } else if (k == "Rad") { deg = !deg; Build(); return; } else if (k == "mc") mem = 0; else if (k == "mr") push(mem); else if (k == "m+" || k == "m−") { if (st.Count > 0) mem += k == "m+" ? st[0] : -st[0]; typed = ""; lift = true; } else if (k == "Rand") push(new Random().NextDouble()); else if (k == "π") push(Math.PI); else if (k == "e") push(Math.E);
+        else
+        {
+            string f = null; int n = 1; if (One.TryGetValue(k, out f)) { } else if (Two.TryGetValue(k, out f)) n = 2; else if (Regex.IsMatch(k, "^(sin|cos|tan|ln|log)")) f = k + "({0})"; if (f == null || st.Count < n) return; double v; var sum = string.Format(f, at(0), at(1)); if (!Try(sum, out v)) { bad = "Error"; Draw(); return; } if (double.IsNaN(v) || double.IsInfinity(v)) { bad = Sum.Show(v); Draw(); return; } tape.Add(new KeyValuePair<string, string>(sum, Sum.Raw(v))); if (k == "%") n = 1; st.RemoveRange(0, n); st.Insert(0, v); typed = ""; lift = true;
+        }
+        Draw();
+    }
+    ContextMenu Modes() { var n = new[] { "Basic", "Scientific", "Programmer", "Convert" }; return K.Menu(n.Select((t, i) => (object)K.Item(t, () => Mode(i), "Ctrl+" + (i + 1), i == mode)).Concat(new object[] { new Separator(), K.Item("RPN Mode", () => { rpn = !rpn; if (!App.Testing) Reg.Set(@"HKCU\Software\MacamMac", "calcRpn", rpn ? 1 : 0); Build(); }, "Ctrl+R", rpn, mode < 2), K.Item("Show Thousands Separators", () => { Sum.Commas = !Sum.Commas; if (!App.Testing) Reg.Set(@"HKCU\Software\MacamMac", "calcCommas", Sum.Commas ? 1 : 0); Draw(); }, null, Sum.Commas) }).ToArray()); }
     ContextMenu Tape()
     {
         var m = new ContextMenu(); if (tape.Count == 0) m.Items.Add(K.Item("No History", () => { }, null, false, false));
@@ -163,14 +191,15 @@ class CalcWin : MacWin
         if (tape.Count > 0) { m.Items.Add(new Separator()); m.Items.Add(K.Item("Clear History", () => tape.Clear())); } return m;
     }
 
+    string tail = "";
     void Press(string k)
     {
-        if (mode == 2) { Prog(k); ShowProg(); return; }
+        if (k == "BIN") { hideBits = !hideBits; ShowProg(); return; } if (Rpn) { Rp(k); return; } if (mode == 2) { Prog(k); ShowProg(); return; }
         bad = null; string num = @"(\d+\.?\d*|\.\d+)(E−?\d*)?$";
         if (k.Length == 1 && char.IsDigit(k[0])) { if (done) ex = ""; ex = Regex.IsMatch(ex, @"(^|[^\d.E])0$") ? ex.Substring(0, ex.Length - 1) + k : ex + k; }
         else if (k == ".") { if (done) ex = ""; var m = Regex.Match(ex, num); if (!m.Success) ex += "0."; else if (m.Value.IndexOf('.') < 0 && m.Value.IndexOf('E') < 0) ex += "."; }
         else if (k.Length == 1 && "+−×÷".Contains(k)) { if (ex == "" && k == "−") ex = "−"; else if (ex != "" && ex != "−" && !ex.EndsWith("(")) ex = Regex.Replace(ex, "[+−×÷^]+$", "") + k; else if (ex.EndsWith("(") && k == "−") ex += k; }
-        else if (k == "AC") { ex = ""; before = ""; }
+        else if (k == "AC") { ex = ""; before = ""; tail = ""; }
         else if (k == "⌫") { if (done) ex = ""; else { var f = Regex.Match(ex, @"(sinh⁻¹|cosh⁻¹|tanh⁻¹|sin⁻¹|cos⁻¹|tan⁻¹|sinh|cosh|tanh|sin|cos|tan|ln|log₂|log₁₀|√|∛)\($"); if (ex != "") ex = ex.Substring(0, ex.Length - (f.Success ? f.Length : 1)); } }
         else if (k == "=") { Equals(); return; }
         else if (k == "±") { if (ex == "") ex = "−"; else if (ex == "−") ex = ""; else { var m = Regex.Match(ex, @"\(−([\d.]+(E−?\d+)?)\)$"); if (m.Success) ex = ex.Substring(0, m.Index) + m.Groups[1].Value; else if ((m = Regex.Match(ex, "^−" + num)).Success) ex = ex.Substring(1); else if ((m = Regex.Match(ex, num)).Success) ex = m.Index == 0 ? "−" + ex : ex.Substring(0, m.Index) + "(−" + m.Value + ")"; else ex = "−(" + ex + ")"; } }
@@ -183,7 +212,7 @@ class CalcWin : MacWin
         else if (k == ")") { if (ex.Count(c => c == '(') > ex.Count(c => c == ')')) ex += k; }
         else if (k == "eˣ" || k == "10ˣ" || k == "2ˣ") { if (done) ex = ""; ex += (k == "eˣ" ? "e" : k == "10ˣ" ? "10" : "2") + "^"; }
         else if (k == "1/x") ex = ex == "" ? "" : "1÷(" + ex + ")"; else if (k == "logᵧ") ex = ex == "" ? "" : "ln(" + ex + ")÷ln(";
-        else if (k == "yˣ") { ex = "^(" + ex + ")"; before = ""; bad = "Type y first with xʸ"; ex = ex.Substring(2, ex.Length - 3) + "^"; bad = null; }
+        else if (k == "yˣ") { if (ex != "") { tail = "^(" + ex + ")"; ex = ""; } }   // The exponent came first; what is typed next is the base.
         else if (ex != "" && (k == "%" || k == "x²" || k == "x³" || k == "xʸ" || k == "ʸ√x" || k == "x!" || k == "EE")) { if (Regex.IsMatch(ex, @"[\d.)πe!%]$")) ex += k == "%" ? "%" : k == "x²" ? "^2" : k == "x³" ? "^3" : k == "xʸ" ? "^" : k == "x!" ? "!" : k == "EE" ? "E" : "^(1÷"; }
         else if (k == "√x" || k == "∛x") { if (done) ex = ""; ex += k.Substring(0, 1) + "("; }
         else if (Regex.IsMatch(k, "^(sin|cos|tan|ln|log)")) { if (done) ex = ""; ex += k + "("; }
@@ -192,16 +221,14 @@ class CalcWin : MacWin
     bool Try(string x, out double v) { v = 0; if (x == "") return true; try { v = Sum.Of(x, deg); return true; } catch (FormatException) { return false; } catch (OverflowException) { return false; } }
     new void Equals()
     {
-        double v; if (ex == "") return; if (!Try(ex, out v)) { bad = "Error"; Draw(); bad = null; return; }
+        double v; if (ex == "") return; if (tail != "") { ex = "(" + ex + ")" + tail; tail = ""; } if (!Try(ex, out v)) { bad = "Error"; Draw(); bad = null; return; }
         if (double.IsNaN(v) || double.IsInfinity(v)) { bad = Sum.Show(v); before = ex; Draw(); bad = null; ex = ""; return; }
         before = ex; var r = Sum.Raw(v); if (r != ex) tape.Add(new KeyValuePair<string, string>(ex, r)); ex = r; done = true; Draw();
     }
     void Draw()
     {
-        if (mode == 2) { ShowProg(); return; }
+        if (mode == 2) { ShowProg(); return; } if (Rpn) { for (int i = 0; i < 4; i++) rows[i].Text = i == 3 && bad != null ? bad : 3 - i < st.Count ? i == 3 && typed != "" ? Sum.Pretty(typed) : st[3 - i] == Math.PI ? "π" : st[3 - i] == Math.E ? "e" : Sum.Show(st[3 - i]) : i == 3 ? "0" : ""; return; }
         big.Text = bad ?? (ex == "" ? "0" : done ? Sum.Pretty(ex) : Sum.Pretty(ex)); small.Text = done ? Sum.Pretty(before) : " "; if (conv != null) Conv();
-        // The first key deletes while something is being typed, and clears after that.
-        var g = body.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>().FirstOrDefault(); if (g == null) return; int at = mode == 1 ? 6 : 0; g.Children.RemoveAt(at); g.Children.Insert(at, KeyOf("AC"));
     }
 
     // ---- Convert ----
@@ -215,10 +242,10 @@ class CalcWin : MacWin
         double v; bool ok = Try(ex, out v); double r = Conversion(unitKind, from, to, v); r = double.Parse(r.ToString("G10", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture); var names = Units[unitKind].Select(x => x.Split('=')[0]).ToArray();
         if (conv.Children.Count == 0)
         {
-            conv.Children.Add(U.Group(U.Popup("Units", Kinds, unitKind, i => { unitKind = i; from = 0; to = 1; conv.Children.Clear(); Dispatcher.BeginInvoke((Action)Conv); }), U.Row("From", U.Pop(names, from, i => { from = i; Conv(); })), U.Row("To", U.Pop(names, to, i => { to = i; Conv(); }))));
-            ((Border)conv.Children[0]).Margin = new Thickness(0); var t = U.T("", 20, true, "Accent"); t.HorizontalAlignment = HorizontalAlignment.Right; t.Margin = new Thickness(0, 6, 4, 0); conv.Children.Add(t);
+            Func<Func<int>, Action<int>, FrameworkElement> unit = (get, set) => { var c = U.Pop(names, get(), i => { set(i); Conv(); }); c.HorizontalAlignment = HorizontalAlignment.Right; return c; }; conv.Children.Add(unit(() => from, i => from = i)); var mid = new Grid { Height = 32 }; mid.Children.Add(new Border { Height = 1, Background = U.B(0xFFFFFF, 40), VerticalAlignment = VerticalAlignment.Center }); var kd = U.Pop(Kinds, unitKind, i => { unitKind = i; from = 0; to = 1; conv.Children.Clear(); Dispatcher.BeginInvoke((Action)Conv); }); System.Windows.Automation.AutomationProperties.SetName(kd, "Units"); var kb = new Border { Background = U.B(0x24292C), Child = kd, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 0, 6, 0) }; mid.Children.Add(kb); var sw = Tool(0xE8CB, "Swap the units", () => { int q = from; from = to; to = q; conv.Children.Clear(); Conv(); }, 12); mid.Children.Add(new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Background = U.B(0x313437), HorizontalAlignment = HorizontalAlignment.Right, Child = sw }); conv.Children.Add(mid);
+            var t = U.T("", 40); t.TextTrimming = TextTrimming.None; conv.Children.Add(new Viewbox { Child = t, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right, Height = 50 }); conv.Children.Add(unit(() => to, i => to = i));
         }
-        ((TextBlock)conv.Children[1]).Text = ok ? "= " + Sum.Show(r) : " ";
+        ((TextBlock)((Viewbox)conv.Children[2]).Child).Text = ok ? Sum.Show(r) : " ";
     }
 
     // ---- Programmer: whole numbers of 64 bits, one operation after the other ----
@@ -233,14 +260,19 @@ class CalcWin : MacWin
         else if (k == "NOT") { word = Txt(~Val()); fresh = true; } else if (k == "NEG" || k == "±") { word = Txt(unchecked(-Val())); fresh = true; } else if (k == "<<") { word = Txt(Val() << 1); fresh = true; } else if (k == ">>") { word = Txt(Val() >> 1); fresh = true; }
         else if (k == "=") { Run(); op = ""; fresh = true; } else if (k != "." && k != "%") { if (!fresh || op == "") Run(); op = bad == null ? k : ""; fresh = true; }
     }
-    void ShowProg() { big.Text = bad ?? (bits == 10 ? Sum.Pretty(word) : word); small.Text = op == "" ? "Bin " + Convert.ToString(Val(), 2) : op; }
+    bool hideBits;
+    // The 64 bits under the number; clicking one turns it over.
+    void ShowProg()
+    {
+        big.Text = bad ?? (bits == 10 ? Sum.Pretty(word) : word); small.Text = op == "" ? " " : op; bin.Children.Clear(); bin.Height = 74; if (hideBits) return; long v = Val(); for (int r = 0; r < 2; r++) { var g = new System.Windows.Controls.Primitives.UniformGrid { Columns = 32, Height = 19 }; for (int i = 31; i >= 0; i--) { int at = i + (1 - r) * 32; bool on = (v >> at & 1) != 0; var t = U.T(on ? "1" : "0", 11.5, on, on ? "Text" : "Text2"); t.HorizontalAlignment = HorizontalAlignment.Center; var b = K.Bare(new Border { Background = Brushes.Transparent, Child = t }, "Bit " + at + (on ? ", 1" : ", 0"), () => { word = Txt(Val() ^ 1L << at); fresh = true; ShowProg(); }); b.Focusable = false; g.Children.Add(b); } bin.Children.Add(g); var n = new Grid { Height = 16 }; foreach (var x in new[] { 31, 15, 0 }) { var t = U.T(x + (1 - r) * 32 + "", 9, false, "Text2"); t.HorizontalAlignment = x == 31 ? HorizontalAlignment.Left : x == 0 ? HorizontalAlignment.Right : HorizontalAlignment.Center; n.Children.Add(t); } bin.Children.Add(n); }
+    }
 
     public void Check(string dir)
     {
         Func<string, double> f = x => Sum.Of(x, true); Action<string, double> eq = (x, v) => K.Must(Math.Abs(f(x) - v) < 1e-9, x + " = " + f(x));
         eq("0.1+0.2", .3); eq("2+3×4", 14); eq("200+10%", 220); eq("200−10%", 180); eq("50%×8", 4); eq("−2^2", -4); eq("2^3^2", 512); eq("(1+2)(3+4)", 21); eq("sin(30)", .5); eq("cos(90)", 0); eq("5!", 120); eq("2π", 2 * Math.PI); eq("1.5E3", 1500); eq("√(16)+∛(27)", 7); eq("8^(1÷3)", 2); eq("12÷", 12); eq("log₂(8)", 3); eq("(−3)×2", -6); eq("(−8)^(1÷3)", -2); K.Must(double.IsInfinity(f("1÷0")), "1/0");
-        Action<string> keys = t => { foreach (var k in t.Split(' ')) Press(k); }; keys("AC 1 2 + 7 ="); K.Must(ex == "19", "12+7 → " + ex); App.Shot(dir + "/calc-basic.png"); keys("AC 5 ± × 3 ="); K.Must(ex == "−15", "-5×3 → " + ex); keys("AC 9 + ± "); keys("AC 1 . . 5 + + 2 ="); K.Must(ex == "3.5", "1.5+2 → " + ex);
+        Action<string> keys = t => { foreach (var k in t.Split(' ')) Press(k); }; keys("AC 1 2 + 7 ="); K.Must(ex == "19", "12+7 → " + ex); App.Shot(dir + "/calc-basic.png"); keys("AC 5 ± × 3 ="); K.Must(ex == "−15", "-5×3 → " + ex); keys("AC 9 + ± "); keys("AC 2 yˣ 3 ="); K.Must(ex == "9", "2 yˣ 3 → " + ex); keys("AC 1 . . 5 + + 2 ="); K.Must(ex == "3.5", "1.5+2 → " + ex);
         Mode(1); keys("AC √x 1 6 ) + 2 xʸ 3 ="); K.Must(ex == "12", "√16+2³ → " + ex); second = true; Build(); App.Shot(dir + "/calc-sci.png"); second = false; Mode(2); keys("AC 1 2 AND 1 0 ="); K.Must(word == "8", "12 and 10 → " + word); bits = 16; word = Txt(255); Build(); K.Must(word == "FF", "hex"); App.Shot(dir + "/calc-prog.png");
-        Mode(3); K.Must(Math.Abs(Conversion(0, 7, 3, 1) - 1.609344) < 1e-9 && Conversion(2, 1, 0, 212) == 100, "convert"); keys("AC 1 2 ."); App.Shot(dir + "/calc-convert.png"); Theme(true); Mode(0); keys("AC 1 2 3 4 5 × 6"); App.Shot(dir + "/calc-light.png");
+        Mode(3); K.Must(Math.Abs(Conversion(0, 7, 3, 1) - 1.609344) < 1e-9 && Conversion(2, 1, 0, 212) == 100, "convert"); keys("AC 1 2 ."); App.Shot(dir + "/calc-convert.png"); Mode(2); bits = 10; keys("AC 5"); K.Must(Val() == 5, "five"); word = Txt(Val() ^ 1L << 63); K.Must(Val() < 0, "highest bit"); Mode(0); keys("AC 1 2 3 4 5 × 6"); rpn = true; Mode(1); keys("8 enter"); keys("π 4 enter 3"); App.Shot(dir + "/calc-rpn.png"); keys("+"); K.Must(st[0] == 7 && st[1] == Math.PI, "RPN 4 3 +"); keys("drop x↔y 2 xʸ"); K.Must(st[0] == 64, "RPN 8 2 xʸ = " + st[0]); keys("9 √x −"); K.Must(st[0] == 61, "RPN 64 √9 −"); keys("R↓ R↑"); K.Must(st[0] == 61, "RPN roll"); keys("C C"); K.Must(st.Count == 0, "RPN clear"); Mode(0); App.Shot(dir + "/calc-rpn-basic.png");
     }
 }

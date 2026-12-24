@@ -1,63 +1,104 @@
 # Macam Mac
 
-A macOS Tahoe style desktop for Windows 11, built on [Windhawk](https://windhawk.net).
+A macOS Tahoe style desktop for Windows 11, with 33 Mac style apps, built on [Windhawk](https://windhawk.net).
 
-![The desktop: menu bar, Dynamic Island, clock, Spotlight field, widgets and Control Center](screenshots/desktop.png)
+![Macam Mac on a laptop](screenshots/hero.jpg)
 
 ## Install
 
-1. Open **PowerShell** (press Start, type `powershell`, press Enter).
-2. Paste this line and press Enter:
+**The easy way**
+
+1. [Download the ZIP](https://github.com/imammuttaqin5213-debug/macam-mac/archive/refs/heads/main.zip) and open it.
+2. Double-click **Install.cmd**. If Windows shows "Windows protected your PC", that is because the file is not signed: click **More info**, then **Run anyway**.
+3. Click **Yes** when Windows asks for permission, then wait a few minutes. The desktop restarts by itself when it is done.
+
+**Or with one line** in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/imammuttaqin5213-debug/macam-mac/main/install.ps1 | iex
 ```
 
-3. Click **Yes** when Windows asks for permission, then wait a few minutes. The desktop restarts by itself when it is done.
+The installer gets [Windhawk](https://windhawk.net) from winget if you don't have it, builds everything on your PC and installs it. Run it again to update; your settings stay. The genie animation and the translucent windows need [Python](https://www.python.org/downloads/); without it the installer skips just those two.
 
-The installer gets [Windhawk](https://windhawk.net) from winget if you don't have it, builds the dock mod and the eight apps on your PC, and installs them. Run the same line again to update; your settings stay. The genie animation and the translucent windows need [Python](https://www.python.org/downloads/); without it the installer skips just those two.
-
-To remove everything:
+To remove everything, double-click **Uninstall.cmd**, or run:
 
 ```powershell
 irm https://raw.githubusercontent.com/imammuttaqin5213-debug/macam-mac/main/uninstall.ps1 | iex
 ```
 
-**Cara pasang (Bahasa Indonesia):** buka PowerShell, tempel baris pertama di atas, tekan Enter, lalu klik **Yes**. Tunggu beberapa menit sampai desktop muncul lagi. Untuk menghapus, pakai baris kedua.
+### Cara pasang (Bahasa Indonesia)
 
-## Screenshots
+1. [Unduh ZIP](https://github.com/imammuttaqin5213-debug/macam-mac/archive/refs/heads/main.zip), lalu buka.
+2. Klik dua kali **Install.cmd**. Kalau muncul "Windows protected your PC", klik **More info**, lalu **Run anyway**.
+3. Klik **Yes**, lalu tunggu beberapa menit sampai desktop muncul lagi.
 
-| | |
-|---|---|
-| ![Dock with app names on hover](screenshots/dock.png) | ![Minimizing into the Dock with the genie](screenshots/genie-minimize.png) |
-| Dock: app names on hover | Minimize into the Dock |
-| ![Appearance in Dark mode](screenshots/settings-appearance.png) | ![Appearance in Light mode](screenshots/settings-appearance-light.png) |
-| System Settings: Appearance, dark | Appearance, light |
-| ![Desktop and Dock settings](screenshots/settings-dock.png) | ![Dynamic Island settings](screenshots/settings-dynamic-island.png) |
-| Desktop and Dock | Dynamic Island |
-| ![Control Center and menu bar settings](screenshots/settings-control-center.png) | ![Separate Spotlight and Siri switches](screenshots/settings-siri.png) |
-| Control Center | Apple Intelligence and Siri: Spotlight and Siri switches |
-| ![Spotlight settings](screenshots/settings-spotlight.png) | ![Transparency and effects](screenshots/settings-effects.png) |
-| Spotlight | Transparency and effects |
-| ![Wallpaper](screenshots/settings-wallpaper.png) | ![Activity Monitor](screenshots/activity-monitor.png) |
-| Wallpaper | Activity Monitor |
-| ![Calculator](screenshots/calculator.png) | ![Scientific calculator](screenshots/calculator-scientific.png) |
-| Calculator | Scientific |
-| ![Calendar month](screenshots/calendar-month.png) | ![Calendar week](screenshots/calendar-week.png) |
-| Calendar: month | Week |
-| ![World clock](screenshots/clock-world.png) | ![Timers](screenshots/clock-timers.png) |
-| Clock: world clock | Timers |
-| ![Reminders](screenshots/reminders.png) | ![Notes](screenshots/notes.png) |
-| Reminders | Notes |
+Untuk menghapus, klik dua kali **Uninstall.cmd**.
 
-The app pictures come from each app's self-check (`--shots`), which shows sample data. The Wi-Fi name in the desktop pictures is pixelated.
+## Features
+
+- Dock, menu bar, Dynamic Island, Control Center, Spotlight, Launchpad, desktop clock and widgets.
+- 33 apps that work with the real PC: your files, processes, disks, fonts, printers, sound devices and settings.
+- Weather follows the location of the PC it runs on, and Clock follows its time zone.
+- Open and upload dialogs show Finder.
+- The boxes that Windows shows itself (volume, quick settings, notifications, menus) take the colours of the widgets. The emoji and clipboard panel keeps its own look.
+- App Lock, window buttons on the left, the genie animation and translucent windows.
+
+![The desktop with Photos and Weather](screenshots/desktop-apps.png)
+
+## The 33 apps
+
+| | | |
+|---|---|---|
+| ![Finder](screenshots/finder.png) | ![System Settings](screenshots/settings-appearance.png) | ![Calculator](screenshots/calculator.png) |
+| Finder | System Settings | Calculator |
+| ![Calendar](screenshots/calendar-month.png) | ![Clock](screenshots/clock-world.png) | ![Reminders](screenshots/reminders.png) |
+| Calendar | Clock | Reminders |
+| ![Notes](screenshots/notes.png) | ![Activity Monitor](screenshots/activity-monitor.png) | ![Weather](screenshots/weather.png) |
+| Notes | Activity Monitor | Weather |
+| ![Photos](screenshots/photos.png) | ![Music](screenshots/music.png) | ![Journal](screenshots/journal.png) |
+| Photos | Music | Journal |
+| ![Freeform](screenshots/freeform.png) | ![Preview](screenshots/preview.png) | ![QuickTime Player](screenshots/quicktime-player.png) |
+| Freeform | Preview | QuickTime Player |
+| ![Photo Booth](screenshots/photo-booth.png) | ![Image Capture](screenshots/image-capture.png) | ![Voice Memos](screenshots/voice-memos.png) |
+| Photo Booth | Image Capture | Voice Memos |
+| ![TextEdit](screenshots/textedit.png) | ![Stickies](screenshots/stickies.png) | ![Contacts](screenshots/contacts.png) |
+| TextEdit | Stickies | Contacts |
+| ![Chess](screenshots/chess.png) | ![Grapher](screenshots/grapher.png) | ![Digital Color Meter](screenshots/digital-color-meter.png) |
+| Chess | Grapher | Digital Color Meter |
+| ![ColorSync Utility](screenshots/colorsync-utility.png) | ![Font Book](screenshots/font-book.png) | ![Audio MIDI Setup](screenshots/audio-midi-setup.png) |
+| ColorSync Utility | Font Book | Audio MIDI Setup |
+| ![Disk Utility](screenshots/disk-utility.png) | ![System Information](screenshots/system-information.png) | ![Console](screenshots/console.png) |
+| Disk Utility | System Information | Console |
+| ![Script Editor](screenshots/script-editor.png) | ![Print Center](screenshots/print-center.png) | ![Screenshot](screenshots/screenshot.png) |
+| Script Editor | Print Center | Screenshot |
+
+## More pictures
+
+| | | |
+|---|---|---|
+| ![Dock with app names](screenshots/dock.png) | ![Genie minimize](screenshots/genie-minimize.png) | ![Desktop and Dock settings](screenshots/settings-dock.png) |
+| Dock with app names | Genie minimize | Desktop and Dock settings |
+| ![Dynamic Island settings](screenshots/settings-dynamic-island.png) | ![Control Center settings](screenshots/settings-control-center.png) | ![Spotlight settings](screenshots/settings-spotlight.png) |
+| Dynamic Island settings | Control Center settings | Spotlight settings |
+| ![Transparency and effects](screenshots/settings-effects.png) | ![Weather map](screenshots/weather-map.png) | ![Photo editing](screenshots/photos-edit.png) |
+| Transparency and effects | Weather map | Photo editing |
+| ![Music songs](screenshots/music-songs.png) | ![Scientific calculator](screenshots/calculator-scientific.png) | ![Timers](screenshots/clock-timers.png) |
+| Music songs | Scientific calculator | Timers |
+
+The app pictures come from each app's self-check (`--shots`) with sample data. Private names in the desktop, Finder, Activity Monitor and Disk Utility pictures are replaced, and app windows and the laptop are composed into the first two pictures. The photographs are CC0 (Unsplash, through [Wikimedia Commons](https://commons.wikimedia.org/)).
+
+## Privacy
+
+Weather asks Windows for the location. It rounds the coordinates to two decimals and sends them to [Open-Meteo](https://open-meteo.com) for the forecast and to [BigDataCloud](https://www.bigdatacloud.com) for the name of the place. If you refuse location access, it shows the city of your time zone.
 
 ## What is here
 
 | Folder | What it holds |
 |---|---|
 | `mods/macos-tahoe-dock.wh.cpp` | The Windhawk mod: Liquid Glass dock, menu bar, notch, Control Center, Spotlight, desktop clock and widgets. Also sent to [windhawk-mods#8465](https://github.com/ramensoftware/windhawk-mods/pull/8465). |
-| `apps/` | Eight WPF apps in the Mac style: Finder, System Settings, Calculator, Notes, Reminders, Calendar, Clock and Activity Monitor. |
+| `apps/` | The 33 WPF apps. |
+| `mods/finder-file-picker.wh.cpp` | The Windhawk mod that shows Finder in open and upload dialogs. |
+| `mods/popup-colors.ps1` | The widget colours for the boxes of Windows, used with two styler mods by m417z from the Windhawk catalog. |
 | `mods/third-party/` | Changes to two catalog mods, MacOS Minimize Animation and Translucent Windows, and the scripts that apply them to the newest official source. |
 | `voice/` | The dock's voice helper (speech to text, then a command or an answer). |
 | `icons/`, `sounds/` | The scripts that draw the icons and make the sounds, with their output. |
@@ -92,4 +133,4 @@ The changes:
 
 ## License
 
-GPL-3.0 for this repository's own code. MacOS Minimize Animation is MIT; Translucent Windows keeps its author's terms.
+GPL-3.0 for this repository's own code. MacOS Minimize Animation is MIT; Translucent Windows keeps its author's terms. The two styler mods are GPL-3.0 by m417z and are downloaded from the official catalog.

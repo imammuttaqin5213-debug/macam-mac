@@ -1,0 +1,15 @@
+    // EnumWindows leaves out windows in the immersive bands, which is where the
+    // volume and brightness window lives. FindWindowEx does return them.
+    for (PCWSTR name : {L"XamlExplorerHostIslandWindow",
+                        L"Shell_InputSwitchTopLevelWindow"}) {
+        for (HWND hWnd = nullptr;
+             (hWnd = FindWindowEx(nullptr, hWnd, name, nullptr));) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hWnd, &pid);
+            if (pid == GetCurrentProcessId() &&
+                std::find(hWnds.begin(), hWnds.end(), hWnd) == hWnds.end()) {
+                hWnds.push_back(hWnd);
+            }
+        }
+    }
+

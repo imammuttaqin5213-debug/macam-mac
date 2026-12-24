@@ -1,4 +1,4 @@
-// The pages of System Settings, in the order of the menu on the left.
+﻿// The pages of System Settings, in the order of the menu on the left.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -216,10 +216,17 @@ static class Pages
             U.Group(U.Nav("Date & Time", "datetime", 0xEC92, U.Blue), U.Nav("Language & Region", "language", 0xF2B7, U.Blue), U.Nav("Login Items", "loginitems", 0xEA37, U.Gray), U.Link("Default Apps", "ms-settings:defaultapps", 0xE71D, U.Gray), U.Link("Sharing", "ms-settings:remotedesktop", 0xE72D, U.Gray), U.Link("Time Machine", "ms-settings:backup", 0xE81C, U.Gray), U.Nav("Transfer or Reset", "transfer", 0xE72C, U.Gray)));
     }
     static string WinName { get { int b = Reg.Int(NT, "CurrentBuildNumber", 0); return Reg.Str(NT, "ProductName").Replace("Windows 10", b >= 22000 ? "Windows 11" : "Windows 10"); } }
+    // A laptop with a wallpaper on its screen, as the reference shows the computer itself.
+    static UIElement Laptop()
+    {
+        var c = new Canvas { Width = 150, Height = 88, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 10) }; Action<UIElement, double, double> at = (e, x, y) => { Canvas.SetLeft(e, x); Canvas.SetTop(e, y); c.Children.Add(e); };
+        at(new Border { Width = 118, Height = 78, CornerRadius = new CornerRadius(6, 6, 2, 2), Background = U.B(0x1C1C1E) }, 16, 0); at(new Border { Width = 110, Height = 69, CornerRadius = new CornerRadius(3, 3, 0, 0), Background = new LinearGradientBrush(new GradientStopCollection { new GradientStop(U.C(0x6FC3F7), 0), new GradientStop(U.C(0x2F6FE4), .55), new GradientStop(U.C(0x16307F), 1) }, 60) }, 20, 4);
+        at(new System.Windows.Shapes.Path { Data = Geometry.Parse("M20,58C48,30,74,64,130,24V73H20Z"), Fill = U.B(0xFFFFFF, 60) }, 0, 0); at(new Border { Width = 150, Height = 7, CornerRadius = new CornerRadius(1, 1, 5, 5), Background = new LinearGradientBrush(U.C(0xD9DADE), U.C(0x9A9BA1), 90) }, 0, 78); at(new Border { Width = 24, Height = 3, CornerRadius = new CornerRadius(0, 0, 3, 3), Background = U.B(0x8A8B91) }, 63, 78); return c;
+    }
     static UIElement About()
     {
         var m = Scr.Now; var c = new DriveInfo("C");
-        var p = new StackPanel { Margin = new Thickness(0, 20, 0, 18) }; var pc = U.Icon(0xE7F8, 78, "Text"); pc.HorizontalAlignment = HorizontalAlignment.Center; p.Children.Add(pc);
+        var p = new StackPanel { Margin = new Thickness(0, 20, 0, 18) }; p.Children.Add(Laptop());
         var t = U.T("", 19, true); t.HorizontalAlignment = HorizontalAlignment.Center; p.Children.Add(t); U.Async(() => Win.Wmi("select Manufacturer from Win32_ComputerSystem", "Manufacturer") + " " + Win.Wmi("select Model from Win32_ComputerSystem", "Model"), s => t.Text = s);
         return U.Page(U.Group(p), U.Group(U.Val("Name", Environment.MachineName), U.Val("Chip", Reg.Str(@"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").Trim()), U.Later("Graphics", () => Win.Wmi("select Name from Win32_VideoController", "Name")), U.Later("Memory", () => Math.Round(double.Parse(Win.Wmi("select Capacity from Win32_PhysicalMemory", "Capacity")) * CountSticks() / 1073741824) + " GB"), U.Later("Serial number", () => Win.Wmi("select SerialNumber from Win32_BIOS", "SerialNumber"))),
             U.Head("Windows"), U.Group(U.Row(WinName, U.T("Version " + Reg.Str(NT, "DisplayVersion"), 13, false, "Text2"), "Build " + Reg.Str(NT, "CurrentBuildNumber") + "." + Reg.Int(NT, "UBR", 0))),
@@ -353,14 +360,14 @@ static class Pages
     static UIElement Appearance()
     {
         var lite = Reg.Int(Pers, "AppsUseLightTheme", 0) != 0; var acc = (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF); int st = DS.Get("iconStyle", 0);
-        bool auto = DS.On("autoTheme", false); Action<int> mode = v => { DS.Set("autoTheme", v == 2 ? 1 : 0); if (v == 2) v = DateTime.Now.Hour >= 6 && DateTime.Now.Hour < 18 ? 1 : 0; Reg.Set(Pers, "AppsUseLightTheme", v); Reg.Set(Pers, "SystemUsesLightTheme", v); App.Win.Theme(v != 0); App.Win.Refresh(); U.Async(() => { Win.Changed("ImmersiveColorSet"); return 0; }, r => { }); };
+        bool auto = DS.On("autoTheme", false); Action<int> mode = v => { Reg.Set(@"HKCU\Software\MacamMac", "refLook", 0); DS.Set("autoTheme", v == 2 ? 1 : 0); if (v == 2) v = DateTime.Now.Hour >= 6 && DateTime.Now.Hour < 18 ? 1 : 0; Reg.Set(Pers, "AppsUseLightTheme", v); Reg.Set(Pers, "SystemUsesLightTheme", v); App.Win.Theme(v != 0); App.Win.Refresh(); U.Async(() => { Win.Changed("ImmersiveColorSet"); return 0; }, r => { }); };
         var cols = new StackPanel { Orientation = Orientation.Horizontal }; cols.Children.Add(Wheel(!Accents.Any(x => x.Value == acc), acc));
         foreach (var a in Accents) { var x = a; var b = Pick(new Ellipse { Width = 18, Height = 18, Fill = U.B(x.Value) }, x.Value == acc ? x.Key : " ", x.Value == acc, () => SetAccent(x.Value), 14); System.Windows.Automation.AutomationProperties.SetName(b, x.Key); cols.Children.Add(b); }
         string[] sn = { "Default", "Dark", "Clear", "Tinted" }, sd = { "", "dark", "clear", "tinted" }; var icons = new StackPanel { Orientation = Orientation.Horizontal };
         for (int i = 0; i < 4; i++) { int j = i; var f = System.IO.Path.Combine(App.Dir, "icons", sd[i], "weather.png"); var pic = U.Pic(File.Exists(f) ? Win.Thumb(f, 96) : null, 38); icons.Children.Add(Pick(i == 2 && App.Win.IsLight ? new Border { Background = U.B(0x8E8E9A), CornerRadius = new CornerRadius(9), Child = pic } : (FrameworkElement)pic, sn[i], st == i, () => { DS.Set("iconStyle", j); App.Win.Refresh(); }, 12)); }
         return U.Page(U.Group(U.Row("Appearance", U.Right(Pick(Mini(1), "Light", !auto && lite, () => mode(1), 11), Pick(Mini(0), "Dark", !auto && !lite, () => mode(0), 11), Pick(Mini(2), "Auto", auto, () => mode(2), 11)))), U.Head("Theme"),
             U.Group(U.Row("Color", cols), ColorPop("Text highlight color", Reg.Int(@"HKCU\Software\MacamMac", "highlightColor", 0), 0xD08CC0, Highlight)), U.Group(U.Row("Icon & widget style", icons, "For the Mac apps and the desktop widgets. Other apps keep their own icon."), ColorPop("Folder color", DS.Get("folderColor", 0), 0x0A84FF, i => DS.Set("folderColor", i), "Folders in Finder.")),
-            U.Head("Windows"), U.Group(U.Popup("Show scroll bars", new[] { "When scrolling", "Always" }, Reg.Int(@"HKCU\Software\MacamMac", "scrollBars", 0), i => { Reg.Set(@"HKCU\Software\MacamMac", "scrollBars", i); Reg.Set(@"HKCU\Control Panel\Accessibility", "DynamicScrollbars", 1 - i); App.Win.Refresh(); }), ModToggle("Mac buttons on every window", "trafficLights")), U.Group(U.Nav("Transparency & Effects", "effects", 0xE794, U.Blue)), U.Group(U.Popup("macOS style", new[] { "macOS Golden Gate", "macOS Tahoe", "macOS Sequoia", "Mac OS X Leopard" }, Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1), i => { Reg.Set(@"HKCU\Software\MacamMac", "macStyle", i); App.Win.Theme(Reg.Int(Pers, "AppsUseLightTheme", 0) != 0); App.Win.Refresh(); })));
+            U.Head("Windows"), U.Group(U.Toggle("Colors of the reference pictures", Reg.Int(@"HKCU\Software\MacamMac", "refLook", 1) != 0, v => { Reg.Set(@"HKCU\Software\MacamMac", "refLook", v ? 1 : 0); App.Win.Theme(MacWin.Want()); }, "The apps look like Apple's own pictures, whether Windows is light or dark."), U.Popup("Show scroll bars", new[] { "When scrolling", "Always" }, Reg.Int(@"HKCU\Software\MacamMac", "scrollBars", 0), i => { Reg.Set(@"HKCU\Software\MacamMac", "scrollBars", i); Reg.Set(@"HKCU\Control Panel\Accessibility", "DynamicScrollbars", 1 - i); App.Win.Refresh(); }), ModToggle("Mac buttons on every window", "trafficLights")), U.Group(U.Nav("Transparency & Effects", "effects", 0xE794, U.Blue)), U.Group(U.Popup("macOS style", new[] { "macOS Golden Gate", "macOS Tahoe", "macOS Sequoia", "Mac OS X Leopard" }, Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1), i => { Reg.Set(@"HKCU\Software\MacamMac", "macStyle", i); App.Win.Theme(Reg.Int(Pers, "AppsUseLightTheme", 0) != 0); App.Win.Refresh(); })));
     }
     static UIElement Effects()
     {

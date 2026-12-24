@@ -7,3 +7,6 @@ Macam Mac\Reminders.exe=reminders
 Macam Mac\Calendar.exe=calendar
 Macam Mac\Clock.exe=clock
 Macam Mac\Activity Monitor.exe=activity
+66A08B29-BCD1-740E-023E-B836487F69B9=appstore
+C7604660-23D7-ABC4-C853-C433ED8F0324=safari
+OUTLOOK.EXE=mail

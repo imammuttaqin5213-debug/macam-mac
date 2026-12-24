@@ -1,5 +1,5 @@
-# Macam Mac installer: Windhawk (if missing), the dock mod, the eight Mac apps and the
-# two patched catalog mods. Run in PowerShell:
+# Macam Mac installer: Windhawk (if missing), the dock mod, the 33 Mac apps, the Finder
+# file picker, the pop-up colours and the two patched catalog mods. Double-click Install.cmd, or run in PowerShell:
 #   irm https://raw.githubusercontent.com/imammuttaqin5213-debug/macam-mac/main/install.ps1 | iex
 # It asks for administrator permission once. Running it again updates and keeps your settings.
 param([string]$Src, [switch]$Quiet)
@@ -46,7 +46,7 @@ try {
         $libs = [regex]::Match($s, '@compilerOptions +([^\r\n]+)').Groups[1].Value -split ' ' | Where-Object { $_ }
         $jobs = foreach ($b in $bits) {
             $cpu = if ($b -eq '64') { 'x86_64' } else { 'i686' }
-            $a = @('-std=c++23', '-O2', '-shared', '-target', "$cpu-w64-mingw32", '-DUNICODE', '-D_UNICODE', '-DWINVER=0x0A00', '-D_WIN32_WINNT=0x0A00',
+            $a = @('-std=c++23', '-O2', '-shared', '-Wl,--export-all-symbols', '-target', "$cpu-w64-mingw32", '-DUNICODE', '-D_UNICODE', '-DWINVER=0x0A00', '-D_WIN32_WINNT=0x0A00',
                 '-D_WIN32_IE=0x0A00', '-DNTDDI_VERSION=0x0A000008', '-D__USE_MINGW_ANSI_STDIO=0', '-DWH_MOD', "-DWH_MOD_ID=L\`"$id\`"", "-DWH_MOD_VERSION=L\`"$ver\`"",
                 '-include', 'windhawk_api.h', "`"$file`"", "`"$E\$b\windhawk.lib`"") + $libs + @('-o', "`"$out\$id-$b.dll`"")
             Remove-Item "$out\$id-$b.dll" -ErrorAction SilentlyContinue
@@ -79,7 +79,8 @@ try {
         New-ItemProperty $k Disabled -Value 0 -PropertyType DWord -Force | Out-Null
         New-ItemProperty $k LibraryFileName -Value $name -PropertyType String -Force | Out-Null
         if (-not (Test-Path "$k\Settings")) { New-Item "$k\Settings" | Out-Null }
-        foreach ($n in $settings.Keys) { if ($null -eq (Get-ItemProperty "$k\Settings" -Name $n -ErrorAction SilentlyContinue)) { New-ItemProperty "$k\Settings" $n -Value $settings[$n] -PropertyType DWord | Out-Null } }
+        $have = (Get-Item "$k\Settings").GetValueNames()
+        foreach ($n in $settings.Keys) { if ($have -notcontains $n) { New-ItemProperty "$k\Settings" $n -Value $settings[$n] -PropertyType ($(if ($settings[$n] -is [int]) { 'DWord' } else { 'String' })) | Out-Null } }
         Write-Host "   $id $ver installed"
     }
 
@@ -87,17 +88,45 @@ try {
     Step 'Building the Mac apps'
     & "$Src\apps\build.ps1" | Where-Object { $_ -notmatch 'CS0618' }
     $dst = "$env:ProgramFiles\Macam Mac"; New-Item -ItemType Directory -Force "$dst\icons" | Out-Null
-    $apps = Get-ChildItem "$Src\apps\out\*.exe"; if ($apps.Count -lt 8) { throw 'Building the apps failed' }
+    $apps = Get-ChildItem "$Src\apps\out\*.exe"; if ($apps.Count -lt 33) { throw "Building the apps failed: $($apps.Count) of 33" }
     Get-Process | Where-Object { $_.Path -like "$dst\*" } | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(6000) }
     $apps | Copy-Item -Destination $dst -Force
     Copy-Item "$Src\icons\*.png", "$Src\icons\map.txt" "$dst\icons" -Force
     foreach ($d in 'dark', 'clear', 'tinted') { Copy-Item "$Src\icons\$d" "$dst\icons" -Recurse -Force }
-    Write-Host "   apps in $dst"
+    # Shortcuts, so that Start, search and Launchpad find them.
+    $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Macam Mac"; New-Item -ItemType Directory -Force $menu | Out-Null; $sh = New-Object -ComObject WScript.Shell
+    foreach ($a in $apps) { $l = $sh.CreateShortcut("$menu\$($a.BaseName).lnk"); $l.TargetPath = "$dst\$($a.Name)"; $l.WorkingDirectory = $dst; $l.Save() }
+    # File types, for "Open with" and Settings > Apps > Default apps. Nothing becomes the default by itself.
+    $types = @{
+        'Calendar' = '.ics'; 'Preview' = '.pdf .jpg .jpeg .png .gif .bmp .tif .tiff .heic .webp .jfif .ico'; 'Photos' = '.jpg .jpeg .png .heic'
+        'QuickTime Player' = '.mp4 .m4v .mov .wmv .avi .mkv .webm .3gp .mpg .mpeg'; 'Music' = '.mp3 .m4a .aac .wav .wma .flac .ogg .opus'
+        'TextEdit' = '.txt .rtf .log .md'; 'Contacts' = '.vcf'; 'Font Book' = '.ttf .otf'; 'Script Editor' = '.ps1 .vbs .js .cmd .bat'
+    }
+    $soft = 'HKLM:\SOFTWARE'
+    foreach ($a in $types.Keys) {
+        $id = 'MacamMac.' + ($a -replace ' ', ''); $cap = "$soft\MacamMac\Capabilities\$a"
+        # -Force on a key that exists would empty it, so a key is only made when it is missing.
+        foreach ($k in "$soft\Classes\$id\shell\open\command", "$soft\Classes\$id\DefaultIcon", "$cap\FileAssociations") { if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null } }
+        Set-ItemProperty "$soft\Classes\$id" '(default)' "$a document"; Set-ItemProperty "$soft\Classes\$id\DefaultIcon" '(default)' "`"$dst\$a.exe`",0"
+        Set-ItemProperty "$soft\Classes\$id\shell\open\command" '(default)' "`"$dst\$a.exe`" `"%1`""
+        Set-ItemProperty $cap ApplicationName $a; Set-ItemProperty $cap ApplicationDescription "Macam Mac $a"
+        foreach ($x in $types[$a] -split ' ') {
+            Set-ItemProperty "$cap\FileAssociations" $x $id; $k = "$soft\Classes\$x\OpenWithProgids"; if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
+            New-ItemProperty $k $id -Value '' -PropertyType String -Force | Out-Null
+        }
+        Set-ItemProperty "$soft\RegisteredApplications" "Macam Mac $a" "Software\MacamMac\Capabilities\$a"
+    }
+    Write-Host "   $($apps.Count) apps in $dst"
 
     # 4. The dock mod
     Step 'Building the dock mod'
     $f = "$Src\mods\macos-tahoe-dock.wh.cpp"; $ver = Build-Mod 'local@macos-tahoe-dock' $f @('64')
     Register-Mod 'local@macos-tahoe-dock' $f @('64') $ver 'x86-64' @{} @{}
+
+    # Open and upload dialogs show our Finder.
+    Step 'Building the Finder file picker'
+    $f = "$Src\mods\finder-file-picker.wh.cpp"; $ver = Build-Mod 'local@finder-file-picker' $f @('64', '32')
+    Register-Mod 'local@finder-file-picker' $f @('64', '32') $ver '' @{} @{}
 
     # 5. The two catalog mods with our changes (needs Python; skipped without it)
     $py = Get-Command python, py -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*WindowsApps*' } | Select-Object -First 1
@@ -116,7 +145,24 @@ try {
         }
     } else { Write-Host "`nPython is not installed, so the genie animation and translucent windows were skipped. Install Python from python.org and run this again to add them." -ForegroundColor Yellow }
 
-    # 6. Done
+    # 6. Windows' own pop-ups (volume, quick settings, notifications, menus) in the colours of our widgets. The two styler
+    # mods by m417z come from a fixed commit of the official catalog, because our small change must fit the source.
+    Step 'Building the pop-up colours'
+    . "$Src\mods\popup-colors.ps1"
+    foreach ($m in 'windows-11-taskbar-styler', 'windows-11-notification-center-styler') {
+        if ((Test-Path "$reg\$m") -and (Get-ItemProperty "$reg\$m").Disabled -ne 1) { Write-Host "   You already use $m; yours stays as it is." -ForegroundColor Yellow; continue }
+        $id = "local@$m-macam"; $p = "$out\$m-macam.wh.cpp"
+        Invoke-WebRequest "https://raw.githubusercontent.com/ramensoftware/windhawk-mods/91c4955075753f2e2020f8d9928b10ffb0f38ed6/mods/$m.wh.cpp" -OutFile $p -UseBasicParsing
+        if ($m -like '*taskbar*') {
+            # EnumWindows leaves out the volume and brightness window; FindWindowEx returns it.
+            $t = [IO.File]::ReadAllText($p) -replace "`r`n", "`n"; $at = "    return hWnds;`n}`n`nHWND FindCurrentProcessTaskbarWnd() {"
+            if (-not $t.Contains($at)) { throw "$m does not have the expected source" }
+            [IO.File]::WriteAllText($p, $t.Replace($at, [IO.File]::ReadAllText("$Src\mods\third-party\volume-window.txt").Replace("`r`n", "`n") + "`n" + $at))
+        }
+        $ver = Build-Mod $id $p @('64'); Register-Mod $id $p @('64') $ver 'x86-64' @{} (Get-PopupSettings $m)
+    }
+
+    # 7. Done
     Step 'Restarting the desktop'
     Stop-Process -Name explorer -Force
     $ngen = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\ngen.exe"

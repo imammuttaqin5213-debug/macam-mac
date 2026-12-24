@@ -1,4 +1,4 @@
-// What the pages read from Windows and change in it.
+﻿// What the pages read from Windows and change in it.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -200,7 +200,7 @@ static class Snd   // flow: 0 output, 1 input.
 {
     static object New(string clsid) { return Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid(clsid))); }
     static IMMEnum En() { return (IMMEnum)New("BCDE0395-E52F-467C-8E3D-C4579291692E"); }
-    static IMMDev Def(int flow) { IMMDev d; return En().GetDefaultAudioEndpoint(flow, 1, out d) == 0 ? d : null; }
+    public static IMMDev Def(int flow) { IMMDev d; return En().GetDefaultAudioEndpoint(flow, 1, out d) == 0 ? d : null; }
     static IVol Vol(int flow) { var d = Def(flow); if (d == null) return null; object o; var g = typeof(IVol).GUID; d.Activate(ref g, 23, IntPtr.Zero, out o); return (IVol)o; }
     public static List<SndDev> List(int flow)
     {

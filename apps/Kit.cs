@@ -100,10 +100,10 @@ static class K
         var p = new StackPanel { Orientation = Orientation.Horizontal };
         for (int i = 0; i < names.Length; i++)
         {
-            int j = i; var t = U.T(names[i], 12.5, i == sel); var b = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 4, 12, 5), Child = t }; if (i == sel) U.Dyn(b, Border.BackgroundProperty, "Track");
+            int j = i; var t = U.T(names[i], 12.5, i == sel); var b = new Border { CornerRadius = new CornerRadius(13), Padding = new Thickness(14, 4, 14, 5), Child = t }; if (i == sel) U.Dyn(b, Border.BackgroundProperty, "Track");
             else b.Background = Brushes.Transparent; var x = Bare(b, names[i], () => go(j)); AutomationProperties.SetItemStatus(x, i == sel ? "selected" : ""); p.Children.Add(x);
         }
-        return U.Dyn(new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = p, VerticalAlignment = VerticalAlignment.Center }, Border.BackgroundProperty, "Ctl");
+        return new Glass { CornerRadius = new CornerRadius(16), Padding = new Thickness(2), Child = p, VerticalAlignment = VerticalAlignment.Center };
     }
     public static StackPanel Form(params UIElement[] rows) { var p = new StackPanel(); foreach (var r in rows) p.Children.Add(r); return p; }
     public static DispatcherTimer Every(double ms, Action a) { var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) }; t.Tick += (s, e) => a(); t.Start(); return t; }
@@ -131,19 +131,27 @@ class Mini : StackPanel
     public void Build()
     {
         Children.Clear(); var top = new DockPanel { Margin = new Thickness(4, 0, 0, 5), Width = cell * 7 - 4 };
-        if (move) foreach (var x in new[] { 1, -1 }) { int n = x; var i = U.Icon(n > 0 ? 0xE76C : 0xE76B, 10); var b = K.Bare(new Border { Width = 22, Height = 20, Background = Brushes.Transparent, Child = i }, n > 0 ? "Next month" : "Previous month", () => { Month = Month.AddMonths(n); Build(); }); i.HorizontalAlignment = HorizontalAlignment.Center; DockPanel.SetDock(b, Side.Right); top.Children.Add(b); }
-        top.Children.Add(U.T(Month.ToString(move ? "MMMM yyyy" : "MMMM", K.En), 13, true)); Children.Add(top);
+        if (move) foreach (var x in new[] { 1, -1 }) { int n = x; var i = U.Icon(n > 0 ? 0xE76C : 0xE76B, 10); var b = K.Bare(new Border { Width = 22, Height = 20, Background = Brushes.Transparent, Child = i }, n > 0 ? "Next month" : "Previous month", () => { Month = Month.AddMonths(n); Build(); }); i.HorizontalAlignment = HorizontalAlignment.Center; DockPanel.SetDock(b, n > 0 ? Side.Right : Side.Left); top.Children.Add(b); }
+        var tt = U.T(Month.ToString(move ? "MMMM yyyy" : "MMMM", K.En), 13, true); if (move) { tt.HorizontalAlignment = HorizontalAlignment.Center; tt.SetResourceReference(TextBlock.ForegroundProperty, "Text2"); } top.Children.Add(tt); Children.Add(top);
         var g = new UniformGrid { Columns = 7, Width = cell * 7, HorizontalAlignment = HorizontalAlignment.Left }; var d = First(Month);
         for (int i = 0; i < 7; i++) { var t = U.T(d.AddDays(i).ToString("ddd", K.En).Substring(0, 1), 10, true, "Text2"); t.HorizontalAlignment = HorizontalAlignment.Center; g.Children.Add(t); }
         for (int i = 0; i < 42; i++)
         {
-            var x = d.AddDays(i); bool now = x == DateTime.Today, sel = x == Sel && move; var t = U.T(x.Day.ToString(), 11.5, now || sel, x.Month == Month.Month ? "Text" : "Text2"); if (x.Month != Month.Month) t.Opacity = .5; t.HorizontalAlignment = HorizontalAlignment.Center;
-            var c = new Grid { Width = cell - 2, Height = cell - 3, Background = Brushes.Transparent }; if (now || sel) { c.Children.Add(U.Dyn(new Ellipse { Width = cell - 5, Height = cell - 5 }, Shape.FillProperty, now ? "Accent" : "Track")); if (now) t.Foreground = Brushes.White; }
+            var x = d.AddDays(i); bool now = x == DateTime.Today, sel = x == Sel && move; var t = U.T(x.Day.ToString(), 11.5, now || sel || x.Month == Month.Month && x.DayOfWeek != DayOfWeek.Saturday && x.DayOfWeek != DayOfWeek.Sunday, x.Month == Month.Month ? "Text" : "Text2"); if (x.Month != Month.Month) t.Opacity = .5; t.HorizontalAlignment = HorizontalAlignment.Center;
+            var c = new Grid { Width = cell - 2, Height = cell - 3, Background = Brushes.Transparent }; if (now || sel) { { var dt = new Ellipse { Width = cell - 5, Height = cell - 5 }; if (now) dt.Fill = U.B(0xFF3B30); else U.Dyn(dt, Shape.FillProperty, "Track"); c.Children.Add(dt); } if (now) t.Foreground = Brushes.White; }
             c.Children.Add(t); if (dot != null && dot(x) && x.Month == Month.Month) c.Children.Add(U.Dyn(new Ellipse { Width = 3, Height = 3, VerticalAlignment = VerticalAlignment.Bottom }, Shape.FillProperty, now ? "Text" : "Accent"));
             g.Children.Add(K.Bare(c, x.ToString("D", K.En), () => { Sel = x; if (move) { Month = new DateTime(x.Year, x.Month, 1); Build(); } pick(x); }));
         }
         Children.Add(g);
     }
+}
+
+// A long list whose rows are made only when they come on screen. Items are plain data; Make fills a row.
+class Rows : ListBox
+{
+    readonly Action<ListBoxItem, object> make;
+    public Rows(Action<ListBoxItem, object> m) { make = m; Style = (Style)U.Res["Long"]; Padding = new Thickness(10, 0, 10, 0); }
+    protected override void PrepareContainerForItemOverride(DependencyObject c, object item) { base.PrepareContainerForItemOverride(c, item); var i = (ListBoxItem)c; i.Tag = item; make(i, item); }
 }
 
 // A day and a time to change.

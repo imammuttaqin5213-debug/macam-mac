@@ -191,6 +191,54 @@ I["findmy"] = icon(["#5be36f", "#17b53a"], """<circle cx="128" cy="128" r="90" f
 I["books"] = icon(["#ffa63d", "#ff7a00"], """<g fill="#fff" filter="SH"><path d="M122 78c-22-16-48-18-76-14v112c28-4 54-2 76 14z"/><path d="M134 78c22-16 48-18 76-14v112c-28-4-54-2-76 14z"/></g>""")
 
 
+# ---- Stage 1 apps (Dec 2026) ----
+d, u = grad(["#ffffff", "#c8c8ce"])
+I["colormeter"] = icon(DARK, f"""<circle cx="112" cy="112" r="64" fill="none" stroke="{u}" stroke-width="16" filter="SH"/>
+<g clip-path="url(#cm)"><clipPath id="cm"><circle cx="112" cy="112" r="56"/></clipPath><rect x="56" y="56" width="38" height="112" fill="#ff453a"/><rect x="94" y="56" width="37" height="112" fill="#30d158"/><rect x="131" y="56" width="38" height="112" fill="#0a84ff"/></g>
+<path d="M158 158l52 52" stroke="{u}" stroke-width="22" stroke-linecap="round" filter="SH"/>""", d)
+
+I["sysinfo"] = icon(["#5c6470", "#2a2f37"], """<rect x="58" y="58" width="140" height="140" rx="16" fill="#16181c" filter="SH"/>
+<g stroke="#b9c0c9" stroke-width="7" stroke-linecap="round"><path d="M88 58V36M128 58V36M168 58V36M88 220V198M128 220V198M168 220V198M58 88H36M58 128H36M58 168H36M220 88H198M220 128H198M220 168H198"/></g>
+<rect x="86" y="86" width="84" height="84" rx="10" fill="#2f86ff"/><text x="128" y="142" font-family="Segoe UI" font-weight="700" font-size="46" fill="#fff" text-anchor="middle">i</text>""")
+
+I["console"] = icon(["#3a3a3c", "#151517"], """<rect x="36" y="44" width="184" height="168" rx="14" fill="#f2f2f4" filter="SH"/><rect x="36" y="44" width="184" height="30" rx="14" fill="#d1d1d6"/><rect x="36" y="60" width="184" height="14" fill="#d1d1d6"/>
+<g stroke-width="8" stroke-linecap="round"><path d="M60 98H120" stroke="#ff9f0a"/><path d="M60 122H190" stroke="#8e8e93"/><path d="M60 146H160" stroke="#8e8e93"/><path d="M60 170H196" stroke="#ff453a"/><path d="M60 194H140" stroke="#8e8e93"/></g>""")
+
+d, u = grad(["#ffffff", "#e9e9ee"])
+I["fontbook"] = icon(["#8e8e93", "#4a4a4f"], f"""<rect x="50" y="34" width="156" height="190" rx="14" fill="{u}" filter="SH"/><rect x="50" y="34" width="20" height="190" rx="8" fill="#c7c7cc"/>
+<text x="140" y="164" font-family="Georgia, serif" font-size="120" fill="#1d1d1f" text-anchor="middle">F</text><path d="M96 190H186" stroke="#ff375f" stroke-width="6" stroke-linecap="round"/>""", d)
+
+grid2 = "".join(f'<path d="M{x} 0V256M0 {x}H256" stroke="#fff" stroke-width="1.5" opacity=".18"/>' for x in range(32, 256, 32))
+I["grapher"] = icon(["#1c3d6e", "#0b1a33"], f"""{grid2}<path d="M128 20V236M20 128H236" stroke="#fff" stroke-width="3" opacity=".6"/>
+<path d="M24 196C64 196 84 60 128 60S192 196 232 196" fill="none" stroke="#ffd60a" stroke-width="9" stroke-linecap="round" filter="SH"/>
+<path d="M24 92C70 92 90 170 128 170S190 92 232 92" fill="none" stroke="#30d158" stroke-width="9" stroke-linecap="round" filter="SH"/>""")
+
+d, u = grad(["#ffb35c", "#ff6a3d"])
+I["journal"] = icon(["#ffffff", "#f1ece6"], f"""<rect x="54" y="34" width="148" height="188" rx="22" fill="{u}" filter="SH"/><rect x="54" y="34" width="30" height="188" rx="14" fill="#000" opacity=".12"/>
+<path d="M150 70c22 0 34 16 34 34 0 24-34 44-34 44s-34-20-34-44c0-18 12-34 34-34z" fill="#fff" opacity=".9"/><path d="M110 180H180M110 198H160" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".85"/>""", d)
+
+I["screenshot"] = icon(["#d1d1d6", "#8e8e93"], """<rect x="40" y="58" width="176" height="128" rx="14" fill="#1c1c1e" filter="SH"/><rect x="52" y="70" width="152" height="104" rx="6" fill="#3a8bff"/>
+<g fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-dasharray="14 12"><rect x="78" y="92" width="100" height="62" rx="4"/></g>
+<rect x="104" y="196" width="48" height="12" rx="6" fill="#48484a"/><circle cx="192" cy="72" r="26" fill="#fff" filter="SH"/><circle cx="192" cy="72" r="13" fill="#1c1c1e"/>""")
+
+# ---- Stage 2 and 3 apps ----
+d, u = grad(["#5ac8fa", "#0a6cff"])
+I["quicktime"] = icon(DARK, f"""<circle cx="128" cy="124" r="78" fill="none" stroke="{u}" stroke-width="22" filter="SH"/><path d="M174 170l38 38" stroke="{u}" stroke-width="24" stroke-linecap="round"/><path d="M112 94l44 30-44 30z" fill="#fff"/>""", d)
+
+I["imagecapture"] = icon(["#e5e5ea", "#a1a1a8"], """<rect x="40" y="96" width="176" height="100" rx="16" fill="#3a3a3c" filter="SH"/><rect x="88" y="76" width="56" height="28" rx="8" fill="#3a3a3c"/>
+<circle cx="128" cy="146" r="36" fill="#1c1c1e" stroke="#8e8e93" stroke-width="8"/><circle cx="128" cy="146" r="16" fill="#0a84ff"/><path d="M150 52l40 0-20 26z" fill="#34c759" filter="SH"/>""")
+
+I["printcenter"] = icon(WHITE, """<rect x="78" y="36" width="100" height="70" rx="6" fill="#ffffff" stroke="#c7c7cc" stroke-width="4"/><rect x="36" y="96" width="184" height="88" rx="18" fill="#636366" filter="SH"/>
+<rect x="78" y="156" width="100" height="70" rx="6" fill="#fff" stroke="#c7c7cc" stroke-width="4"/><path d="M96 180H160M96 200H146" stroke="#0a84ff" stroke-width="7" stroke-linecap="round"/><circle cx="192" cy="122" r="7" fill="#34c759"/>""")
+
+I["audiomidi"] = icon(["#4a4a4f", "#1c1c1e"], """<rect x="40" y="70" width="176" height="116" rx="14" fill="#f2f2f4" filter="SH"/>
+<g fill="#1c1c1e"><rect x="64" y="70" width="16" height="70" rx="3"/><rect x="96" y="70" width="16" height="70" rx="3"/><rect x="144" y="70" width="16" height="70" rx="3"/><rect x="176" y="70" width="16" height="70" rx="3"/></g>
+<g stroke="#c7c7cc" stroke-width="3"><path d="M88 140V186M120 140V186M152 140V186M184 140V186"/></g><path d="M64 44h32M128 36v28M160 44h32" stroke="#ff9f0a" stroke-width="8" stroke-linecap="round"/>""")
+
+I["colorsync"] = icon(["#ffffff", "#e9e9ee"], """<g filter="SH"><circle cx="104" cy="108" r="54" fill="#ff453a" opacity=".85"/><circle cx="152" cy="108" r="54" fill="#30d158" opacity=".85"/><circle cx="128" cy="150" r="54" fill="#0a84ff" opacity=".85"/></g>
+<path d="M60 214A84 84 0 0 0 196 214" fill="none" stroke="#8e8e93" stroke-width="8" stroke-linecap="round"/>""")
+
+
 def styles(n):
     """The Dark, Clear and Tinted looks, made from the normal icon."""
     im = Image.open(HERE / f"{n}.png").convert("RGBA")

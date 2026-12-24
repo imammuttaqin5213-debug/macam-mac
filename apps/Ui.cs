@@ -1,4 +1,4 @@
-// Building blocks of the pages: groups of rows with switches, sliders and pop-up menus.
+﻿// Building blocks of the pages: groups of rows with switches, sliders and pop-up menus.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -24,17 +24,27 @@ static class U
     public static SolidColorBrush B(uint rgb, byte a = 255) { var b = new SolidColorBrush(C(rgb, a)); b.Freeze(); return b; }
     public static T Dyn<T>(T e, DependencyProperty p, string key) where T : FrameworkElement { e.SetResourceReference(p, key); return e; }
 
+    public static bool GrayPage;   // Journal: white cards on a gray page.
+    public static bool BlueSide;   // System Settings marks its page in the accent color; the other apps in gray, as on macOS Tahoe.
+    public static uint Own;   // An accent color of the app itself, 0: the one chosen in System Settings.
+    public static bool Flush = true;   // The sidebar reaches the edge of the window, as in every reference picture.
+    public static bool Light, RefDark;   // RefDark: an app whose reference picture is dark.
+    public static uint SideTone = 0xFAFAFA, WinTone, LightTone;   // WinTone: the window color of an app that is always dark.
     // look: 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
     public static void Theme(bool light, uint accent, bool glass, int look)
     {
         Action<string, uint, byte> s = (k, c, a) => Res[k] = B(c, a); bool wall = glass && (look == 1 || look == 2);
-        s("Accent", accent, 255);
-        s("Text", light ? 0x1D1D1Fu : 0xF2F2F4u, 255); s("Text2", light ? 0x66666Bu : 0x9A9A9Fu, 255);
-        s("Win", light ? 0xF2F2F4u : look == 2 ? 0x232425u : 0x1E1E1Eu, 255); s("SideBg", light ? 0xF7F7FAu : 0x242426u, wall ? light ? (byte)230 : look == 1 ? (byte)150 : (byte)105 : (byte)255);
+        Light = light; s("Accent", accent, 255);
+        s("Text", light ? 0x1D1D1Fu : 0xF2F2F4u, 255); s("Text2", light ? 0x7B7B80u : 0x9A9A9Fu, 255);
+        s("Win", light ? 0xF2F2F4u : look == 2 ? 0x232425u : 0x1E1E1Eu, 255); s("SideBg", light ? SideTone : 0x242426u, wall && !light ? look == 1 ? (byte)150 : (byte)105 : (byte)255);
         s("Card", light ? 0xFFFFFFu : look == 2 ? 0x292A2Bu : 0x2C2C2Du, 255); s("Line", light ? 0x000000u : 0xFFFFFFu, light ? (byte)22 : (byte)20);
         s("Edge", light ? 0x000000u : 0xFFFFFFu, 38); s("Ctl", light ? 0x000000u : 0xFFFFFFu, light ? (byte)18 : (byte)30);
         s("Track", light ? 0x000000u : 0xFFFFFFu, light ? (byte)36 : (byte)52); s("Press", light ? 0x000000u : 0xFFFFFFu, 30);
         s("Menu", light ? 0xF7F7F9u : 0x333335u, 255); s("Bar", light ? 0x000000u : 0xFFFFFFu, 90);
+        if (light && !BlueSide && !GrayPage) { s("Win", 0xFFFFFF, 255); s("Card", 0xF4F4F6, 255); }   // Pages are white on macOS Tahoe, only System Settings is gray.
+        if (WinTone != 0 && !light) s("Win", WinTone, 255); if (LightTone != 0 && light) s("Win", LightTone, 255);
+        bool blue = BlueSide || look == 3; Res["Sel"] = blue ? Res["Accent"] : light ? B(0x000000, 23) : Res["Track"]; Res["SelText"] = blue ? Brushes.White : Res["Text"]; s("Caps", light ? 0xFFFFFFu : 0x333335u, 255);
+        s("Rim", light ? 0x000000u : 0xFFFFFFu, light ? (byte)13 : (byte)34);
         if (look != 3) return;
         s("SideBg", 0xD6DDE5, 255); s("Edge", 0x000000, 90); s("Card", 0xF7F7F7, 255); Res["Win"] = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(0xC9C9C9), 0), new GradientStop(C(0xA9A9A9), .08), new GradientStop(C(0xEDEDED), .0801), new GradientStop(C(0xEDEDED), 1) }, 90);
     }
@@ -43,7 +53,7 @@ static class U
     {
         var t = new TextBlock { Text = s ?? "", FontSize = size, VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis };
-        if (bold) t.FontWeight = FontWeights.SemiBold;
+        if (bold) t.FontWeight = size >= 20 ? FontWeights.Bold : FontWeights.SemiBold;
         return Dyn(t, TextBlock.ForegroundProperty, brush);
     }
 
@@ -62,6 +72,38 @@ static class U
             b.Child = new TextBlock { Text = ((char)glyph).ToString(), FontFamily = Icons, Foreground = Brushes.White, FontSize = size * .62, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         return b;
     }
+
+    // The filled signs of macOS that Windows' icon font only has as outlines, in a 16 point square.
+    public static readonly Dictionary<string, string> Signs = new Dictionary<string, string> {
+        { "tray", "M3.2,3H12.8L15,8.6V12.2A1.3,1.3,0,0,1,13.7,13.5H2.3A1.3,1.3,0,0,1,1,12.2V8.6ZM4.1,4.4L2.7,8.3H5.4A2.6,2.2,0,0,0,10.6,8.3H13.3L11.9,4.4Z" },
+        { "flag", "M3,1.6V14.6H4.4V9.8C6.6,8.6,8.6,10.8,13.4,9.4V2.6C9,4,6.8,1.6,4.4,2.4V1.6Z" },
+        { "phone", "M4.2,1.5C3,2,1.6,3.4,1.8,5C2.4,9.6,6.4,13.6,11,14.2C12.6,14.4,14,13,14.5,11.8L11.4,9.6L9.6,10.8C8,10.2,5.8,8,5.2,6.4L6.4,4.6Z" },
+        { "bubble", "M8,1.8C4,1.8,1,4.3,1,7.6C1,9.5,2,11.1,3.6,12.1C3.5,13.2,3,14,2.4,14.6C4,14.5,5.3,13.9,6.2,13.2C6.8,13.3,7.4,13.4,8,13.4C12,13.4,15,10.9,15,7.6C15,4.3,12,1.8,8,1.8Z" },
+        { "video", "M2.8,3.5H8.7A1.8,1.8,0,0,1,10.5,5.3V10.7A1.8,1.8,0,0,1,8.7,12.5H2.8A1.8,1.8,0,0,1,1,10.7V5.3A1.8,1.8,0,0,1,2.8,3.5ZM11.5,7L15,4.6V11.4L11.5,9Z" },
+        { "mail", "M1,4.3L8,9L15,4.3V11.5A1.5,1.5,0,0,1,13.5,13H2.5A1.5,1.5,0,0,1,1,11.5ZM1.6,3H14.4L8,7.4Z" },
+        { "calendar", "M3,2.5H13A2,2,0,0,1,15,4.5V12.5A2,2,0,0,1,13,14.5H3A2,2,0,0,1,1,12.5V4.5A2,2,0,0,1,3,2.5ZM2.4,6V12.4A.8,.8,0,0,0,3.2,13.2H12.8A.8,.8,0,0,0,13.6,12.4V6Z" },
+        { "month", "M3,2.5H13A2,2,0,0,1,15,4.5V12.5A2,2,0,0,1,13,14.5H3A2,2,0,0,1,1,12.5V4.5A2,2,0,0,1,3,2.5ZM2.4,6V12.4A.8,.8,0,0,0,3.2,13.2H12.8A.8,.8,0,0,0,13.6,12.4V6ZM4,7.2H5.4V8.6H4ZM7.3,7.2H8.7V8.6H7.3ZM10.6,7.2H12V8.6H10.6ZM4,10.2H5.4V11.6H4ZM7.3,10.2H8.7V11.6H7.3ZM10.6,10.2H12V11.6H10.6Z" },
+        { "check", "M6.3,13.6L1.6,8.6L2.9,7.3L6.2,10.8L12.9,2.4L14.4,3.6Z" },
+        { "heart", "M8,14.2C3.6,11,1,8.6,1,5.6C1,3.4,2.6,1.9,4.6,1.9C6,1.9,7.3,2.7,8,4C8.7,2.7,10,1.9,11.4,1.9C13.4,1.9,15,3.4,15,5.6C15,8.6,12.4,11,8,14.2Z" },
+        { "clock", "M8,1A7,7,0,1,0,8,15A7,7,0,1,0,8,1ZM7.3,3.8H8.6V7.6L11.2,9.2L10.5,10.3L7.3,8.4Z" },
+        { "people", "M5.4,2.8A2.5,2.5,0,1,0,5.4,7.8A2.5,2.5,0,1,0,5.4,2.8ZM11.2,3.6A2.1,2.1,0,1,0,11.2,7.8A2.1,2.1,0,1,0,11.2,3.6ZM.6,13C.6,10.6,2.8,8.9,5.4,8.9S10.2,10.6,10.2,13ZM11.4,13C11.4,11.3,10.9,10,9.9,9C12.9,8.2,15.4,10.2,15.4,13Z" },
+        { "trash", "M6,1.4H10V2.6H14V4H2V2.6H6ZM3,5H13L12.2,14.6H3.8ZM5.6,6.6L6,13H7L6.8,6.6ZM9.2,6.6L9,13H10L10.4,6.6Z" },
+        { "boards", "M5,2H13A2,2,0,0,1,15,4V10A2,2,0,0,1,13,12H5A2,2,0,0,1,3,10V4A2,2,0,0,1,5,2ZM1,5.5V12A2.2,2.2,0,0,0,3.2,14.2H12.4V13H3.6A1.6,1.6,0,0,1,2,11.4V5.5Z" },
+        { "pin", "M8,1A5,5,0,0,0,3,6C3,9.6,8,15,8,15S13,9.6,13,6A5,5,0,0,0,8,1ZM8,4.2A1.9,1.9,0,1,1,8,8A1.9,1.9,0,1,1,8,4.2Z" },
+        { "butterfly", "M7.4,8C6,4.5,3.6,2.2,1.6,2.4C.6,2.6,1,7.4,3.4,8.6C2.2,9.4,2.2,12.6,4,13.4C5.6,14,7,11.6,7.4,9.6ZM8.6,8C10,4.5,12.4,2.2,14.4,2.4C15.4,2.6,15,7.4,12.6,8.6C13.8,9.4,13.8,12.6,12,13.4C10.4,14,9,11.6,8.6,9.6Z" },
+        { "plane", "M15,8C15,7.2,14,6.9,13,6.9H10.4L6.6,1.2H5L6.8,6.9H3.9L2.5,5.2H1.2L2,8L1.2,10.8H2.5L3.9,9.1H6.8L5,14.8H6.6L10.4,9.1H13C14,9.1,15,8.8,15,8Z" },
+        { "books", "M1,3H4.4V14H1ZM5.2,1.6H8.4V14H5.2ZM9.2,3.4L12,2.6L15,13.2L12.2,14Z" },
+        { "dumbbell", "M1,6.2H2V9.8H1ZM2.7,4.2H4.9V11.8H2.7ZM5.6,7.2H10.4V8.8H5.6ZM11.1,4.2H13.3V11.8H11.1ZM14,6.2H15V9.8H14Z" },
+        { "grid", "M1.5,2H4.5V5H1.5ZM6.5,2H9.5V5H6.5ZM11.5,2H14.5V5H11.5ZM1.5,6.7H4.5V9.7H1.5ZM6.5,6.7H9.5V9.7H6.5ZM11.5,6.7H14.5V9.7H11.5ZM1.5,11.4H4.5V14.4H1.5ZM6.5,11.4H9.5V14.4H6.5ZM11.5,11.4H14.5V14.4H11.5Z" },
+        { "star", "M8,1.2L10.1,5.7L15,6.3L11.4,9.7L12.3,14.6L8,12.2L3.7,14.6L4.6,9.7L1,6.3L5.9,5.7Z" },
+        { "wave", "M1,6.5H2.4V9.5H1ZM3.6,4H5V12H3.6ZM6.2,1.5H7.6V14.5H6.2ZM8.8,4.6H10.2V11.4H8.8ZM11.4,3H12.8V13H11.4ZM14,6.5H15.2V9.5H14Z" },
+        { "folder", "M1,4A1.6,1.6,0,0,1,2.6,2.4H5.8L7.4,4H13.4A1.6,1.6,0,0,1,15,5.6V12A1.6,1.6,0,0,1,13.4,13.6H2.6A1.6,1.6,0,0,1,1,12Z" } };
+    public static Path Sign(string name, double size, Brush fill = null)
+    {
+        var p = new Path { Data = Geometry.Parse(Signs[name]), Width = 16, Height = 16, LayoutTransform = new ScaleTransform(size / 16, size / 16), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; p.Fill = fill; if (fill == null) p.SetResourceReference(Shape.FillProperty, "Accent"); return p;
+    }
+    // A sign in a filled circle, as in the sidebars of Freeform and Reminders.
+    public static FrameworkElement Dot(string sign, uint color, double size = 20) { var g = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center }; g.Children.Add(new Ellipse { Fill = B(color) }); g.Children.Add(Sign(sign, size * .56, Brushes.White)); return g; }
 
     public static FrameworkElement Icon(int glyph, double size = 13, string brush = "Text2")
     {
@@ -143,6 +185,9 @@ static class U
         return Click(Row(label, a, sub, glyph == 0 ? null : Badge(glyph, color, 24)), () => Open(target), label);
     }
 
+    // An address that came from the internet: only web pages, never a file or a program.
+    public static bool IsWeb(string s) { Uri u; return Uri.TryCreate(s, UriKind.Absolute, out u) && (u.Scheme == "https" || u.Scheme == "http"); }
+    public static void Web(string s) { if (IsWeb(s)) Open(new Uri(s).AbsoluteUri); else App.Win.Tell("This can't be opened", "It isn't the address of a web page."); }
     public static void Open(string target, string args = null)
     {
         try { Process.Start(new ProcessStartInfo(target, args ?? "") { UseShellExecute = true }); }
@@ -235,4 +280,16 @@ static class U
     }
 
     public static Image Pic(ImageSource s, double size) { var i = new Image { Source = s, Width = size, Height = size }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); return i; }
+}
+
+// A white capsule or panel that floats on a soft halo, as the toolbar buttons of macOS Tahoe do. Drawn as plain shapes: a blur effect would slow the window down.
+class Glass : Border
+{
+    static readonly Brush halo = U.B(0, 3);
+    public Glass() { U.Dyn(this, BackgroundProperty, "Caps"); U.Dyn(this, BorderBrushProperty, "Rim"); BorderThickness = new Thickness(1); }
+    protected override void OnRender(DrawingContext dc)
+    {
+        if (U.Light) for (double i = 1; i <= 6; i += 1.25) dc.DrawRoundedRectangle(halo, null, new Rect(-i, -i + 1.5, ActualWidth + 2 * i, ActualHeight + 2 * i), CornerRadius.TopLeft + i, CornerRadius.TopLeft + i);
+        base.OnRender(dc);
+    }
 }

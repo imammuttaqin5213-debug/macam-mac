@@ -70,8 +70,8 @@ live and clickable.
   keys and Enter to open, Esc to close.
 * **Notch** at the top center, ringed by a soft white light: it grows when pointed
   at, with today's date, **Now Playing** controls and system buttons. While music plays, the pill shows
-  a note and moving level bars; with **Spotify** it shows the Spotify logo,
-  and when nothing plays one tap opens Spotify.
+  a note and moving level bars; it belongs to the **Music** app
+  (Macam Mac), and when nothing plays one tap on Play starts it.
   The notch also holds one-click system buttons that work in place, with
   no Settings page: **Windows Update** (checks, downloads and installs in
   the background; a red dot when updates wait, and when a restart is
@@ -267,7 +267,7 @@ Desktop Clock & Weather. What this mod adds:
   $description: Red, yellow and green circles over the close, minimize and maximize buttons of every app's window. At the left like on a Mac where the title bar has room; apps with their own tabs or menus there keep them at the right.
 - notch: true
   $name: Notch at the top center
-  $description: A small floating glass capsule; point at it for today's date, Now Playing (Spotify) and one-click system buttons (Windows Update in the background, next keyboard language, full screenshot, clipboard history, a 5 minute timer in the notch, microphone mute). An orange or green dot shows while an app uses the microphone or camera.
+  $description: A small floating glass capsule; point at it for today's date, Now Playing (the Music app) and one-click system buttons (Windows Update in the background, next keyboard language, full screenshot, clipboard history, a 5 minute timer in the notch, microphone mute). An orange or green dot shows while an app uses the microphone or camera.
 - notchNotifications: true
   $name: Notifications in the notch
   $description: App notifications drop out of the notch like on a Mac (the app's icon or the sender's picture, the app name, title and text) instead of the Windows banner in the corner. Click one to open its app. They still go to the notification center, and the apps' sounds and notification settings (banners off, Do not disturb) are kept.
@@ -1327,6 +1327,7 @@ bool AppFrame(HWND h, LONG_PTR st) {
     return (st & WS_CAPTION) == WS_CAPTION || GetPropW(h, L"MacamMacApp");
 }
 
+void OpenMusic(PCWSTR arg = L"");
 bool OpenMacApp(PCWSTR exe, std::wstring const& arg) {
     const std::wstring path = MacDir() + exe;
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -9568,7 +9569,7 @@ SiriCmd SiriParse(std::wstring const& query) {
         c.kind = kSiriSong;
         c.target = rest;
         c.text = std::wstring(Tr(L"Playing “", L"Memutar “")) + rest +
-                 Tr(L"” on Spotify", L"” di Spotify");
+                 Tr(L"” in Music", L"” di Music");
         return c;
     }
     // Volume.
@@ -9800,16 +9801,9 @@ void SiriRun(SiriCmd const& c) {
             break;
         }
         case kSiriSong: {
-            std::wstring enc = UrlEncode(c.target);
-            for (size_t i = 0; (i = enc.find(L'+', i)) != std::wstring::npos;) {
-                enc.replace(i, 1, L"%20");
-            }
-            std::wstring uri = L"spotify:search:" + enc;
-            if ((INT_PTR)ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr,
-                                       SW_SHOWNORMAL) <= 32) {
-                std::wstring web = L"https://open.spotify.com/search/" + enc;
-                ShellExecuteW(nullptr, L"open", web.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            }
+            std::wstring q = c.target;
+            std::erase(q, L'"');
+            OpenMusic((L"find:" + q).c_str());
             break;
         }
         case kSiriMedia:
@@ -10500,7 +10494,7 @@ const LpKind kLpKinds[] = {
      L"camera|audacity|snip|snipping|scratch"},
     {L"Developer Tools",
      L"terminal|remote terminal|powershell|command prompt|wsl|kali|ubuntu|git|python|idle|node|"
-     L"visual studio|code|qoder|orca|freebuff|script editor|antigravity|developer|roblox studio|deepai|dev home"},
+     L"visual studio|code|qoder|orca|freebuff|script editor|antigravity|developer|roblox studio|deepai|dev home|virtualbox"},
     {L"Entertainment", L"spotify|music|netflix|media|vlc|movies|tv|youtube|video|quicktime|quicktime player|loklok"},
     {L"Social",
      L"whatsapp|discord|telegram|instagram|facebook|tiktok|zoom|messenger|phone link"},
@@ -10653,6 +10647,34 @@ void CloseOverlay() {
 
 void LpCacheClear();
 
+// Left out of the Launchpad pages (search still finds them): shortcuts with a blank icon, and
+// the extra variants of one tool (Terminal, Git Bash, Python and WSL stand for theirs), and
+// Windows apps our Mac ones stand in for (App Store, Finder, VoiceOver Utility, Activity Monitor...).
+bool LpTidyHidden(std::wstring const& n) {
+    static const wchar_t* const kExact[] = {
+        L"windhawk", L"settings", L"visual studio installer", L"office language preferences",
+        L"windows powershell (x86)", L"windows powershell ise 5.1", L"windows powershell ise 5.1 (x86)",
+        L"node.js command prompt", L"uninstall node.js", L"git cmd", L"git gui", L"pydoc (python 3.14)",
+        L"python install manager", L"wsl settings", L"odbc data sources (32-bit)", L"photo viewer",
+        L"screen sharing", L"microsoft store", L"file explorer", L"narrator", L"task manager",
+        L"windows media player legacy", L"get started", L"what is new in the latest version",
+        L"sticky notes (new)", L"microsoft defender"};
+    static const wchar_t* const kStarts[] = {L"developer command prompt", L"developer powershell",
+                                             L"x64 native tools", L"x86 native tools",
+                                             L"x64_x86 cross tools", L"x86_x64 cross tools"};
+    for (auto* x : kExact) {
+        if (n == x) {
+            return true;
+        }
+    }
+    for (auto* x : kStarts) {
+        if (n.starts_with(x)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void LpFilter() {
     LpCacheClear();
     g_over.shown.clear();
@@ -10661,7 +10683,8 @@ void LpFilter() {
     for (int i = 0; i < (int)g_spot.apps.size(); i++) {
         auto const& a = g_spot.apps[i];
         if ((!lq.empty() && a.lower.find(lq) == std::wstring::npos) ||
-            (g_over.kind && LpKindOf(a.lower) != g_over.kind) || !seen.insert(a.lower).second) {
+            (g_over.kind && LpKindOf(a.lower) != g_over.kind) || (lq.empty() && LpTidyHidden(a.lower)) ||
+            !seen.insert(a.lower).second) {
             continue;
         }
         g_over.shown.push_back(i);
@@ -13544,43 +13567,60 @@ std::wstring NcAppName(std::wstring id) {
     return id;
 }
 
-bool NcIsSpotify(NcMedia const& m) {
-    std::wstring a = m.app;
-    for (auto& c : a) {
+// Our own Music app, by the id of its media session ("Music.exe").
+bool NcIsMusic(std::wstring id) {
+    for (auto& c : id) {
         c = towlower(c);
     }
-    return a.find(L"spotify") != std::wstring::npos;
+    return id == L"music" || id.ends_with(L"music.exe");
 }
 
-// The Spotify mark: a green disc with three curved bars.
-void DrawSpotifyLogo(WPaint& w, float cx, float cy, float d, Gdiplus::Color disc,
-                     Gdiplus::Color bars) {
-    using namespace Gdiplus;
-    const float s = w.s;
-    WCircle(w, cx, cy, d, disc);
-    for (int i = 0; i < 3; i++) {
-        float bw = d * (0.60f - i * 0.10f), y = cy - d * 0.15f + i * d * 0.165f,
-              h = d * 0.11f, th = d * (0.085f - i * 0.012f);
-        Pen p(bars, th * s);
-        p.SetStartCap(LineCapRound);
-        p.SetEndCap(LineCapRound);
-        float x0 = cx - bw / 2 + i * d * 0.01f, x1 = cx + bw / 2 + i * d * 0.02f;
-        w.g->DrawBezier(&p, PointF(x0 * s, (y + h * 0.35f) * s),
-                        PointF((x0 + bw * 0.3f) * s, (y - h * 0.75f) * s),
-                        PointF((x1 - bw * 0.3f) * s, (y - h * 0.6f) * s),
-                        PointF(x1 * s, (y + h * 0.75f) * s));
+// The Music icon: a red rounded square with a note.
+void DrawMusicLogo(WPaint& w, float cx, float cy, float d, Gdiplus::Color tile,
+                   Gdiplus::Color note) {
+    WFill(w, cx - d / 2, cy - d / 2, d, d, d * 0.23f, tile);
+    WGlyph(w, 0xEC4F, cx, cy, d * 0.42f, note);
+}
+
+const Gdiplus::Color kMusicRed(255, 250, 45, 72);
+
+// Opens our Music app; "play:" goes on with the last songs and "find:words" plays the best match.
+void OpenMusic(PCWSTR arg) {
+    if (!OpenMacApp(L"Music.exe", arg)) {
+        ShellExecuteW(nullptr, L"open", L"mswindowsmusic:", nullptr, nullptr, SW_SHOWNORMAL);
     }
 }
 
-const Gdiplus::Color kSpotifyGreen(255, 30, 215, 96);
-
-// Opens Spotify, or its Store page when it isn't installed.
-void OpenSpotify() {
-    if ((INT_PTR)ShellExecuteW(nullptr, L"open", L"spotify:", nullptr, nullptr,
-                               SW_SHOWNORMAL) <= 32) {
-        ShellExecuteW(nullptr, L"open", L"ms-windows-store://pdp/?ProductId=9NCBCSZSJRSB",
-                      nullptr, nullptr, SW_SHOWNORMAL);
+// What the widget controls: Music first, then whatever else plays. Spotify is left out.
+winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession NcSession(
+    winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager const& mgr) {
+    using namespace winrt::Windows::Media::Control;
+    GlobalSystemMediaTransportControlsSession best{nullptr};
+    int bestRank = 0;
+    auto look = [&](GlobalSystemMediaTransportControlsSession const& s, bool current) {
+        std::wstring id(s.SourceAppUserModelId());
+        for (auto& c : id) {
+            c = towlower(c);
+        }
+        if (id.find(L"spotify") != id.npos) {
+            return;
+        }
+        auto info = s.GetPlaybackInfo();
+        const bool plays = info && info.PlaybackStatus() ==
+                                       GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+        const int rank = (plays ? 8 : 0) + (NcIsMusic(NcAppName(id)) ? 4 : 0) + (current ? 2 : 1);
+        if (rank > bestRank) {
+            best = s;
+            bestRank = rank;
+        }
+    };
+    if (auto s = mgr.GetCurrentSession()) {
+        look(s, true);
     }
+    for (auto const& s : mgr.GetSessions()) {
+        look(s, false);
+    }
+    return best;
 }
 
 void NcMediaWork(HWND notify, int cmd) {  // cmd: 0 read, 1 previous, 2 play/pause, 3 next.
@@ -13599,7 +13639,7 @@ void NcMediaWork(HWND notify, int cmd) {  // cmd: 0 read, 1 previous, 2 play/pau
         try {
             using namespace winrt::Windows::Media::Control;
             auto mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-            if (auto ses = mgr.GetCurrentSession()) {
+            if (auto ses = NcSession(mgr)) {
                 if (cmd == 1) {
                     ses.TrySkipPreviousAsync().get();
                 } else if (cmd == 2) {
@@ -13672,7 +13712,7 @@ void NcMediaWork(HWND notify, int cmd) {  // cmd: 0 read, 1 previous, 2 play/pau
     }
 }
 
-// A media button. Play with nothing to play opens Spotify.
+// A media button. Play with nothing to play starts Music.
 void MediaButton(HWND notify, int act) {
     bool has;
     {
@@ -13680,7 +13720,7 @@ void MediaButton(HWND notify, int act) {
         has = g_ncMedia.has;
     }
     if (!has && act == kActMediaToggle) {
-        OpenSpotify();
+        OpenMusic(L"play:");
     } else {
         NcMediaWork(notify, act - kActMediaPrev + 1);
     }
@@ -14973,10 +15013,8 @@ float PopLayout(WPaint* w, float W) {
                 m = g_ncMedia;
             }
             g_pop.cards.push_back(RectF(X, y, W, 92));
-            if (w && (NcIsSpotify(m) || !m.has)) {
-                DrawSpotifyLogo(*w, X + 40, y + 46, 48,
-                                m.has ? kSpotifyGreen : WTint(60),
-                                Color(255, 18, 18, 18));
+            if (w && (NcIsMusic(m.app) || !m.has)) {
+                DrawMusicLogo(*w, X + 40, y + 46, 48, m.has ? kMusicRed : WTint(60), kWWhite);
             } else {
                 if (w) {
                     WFill(*w, X + 14, y + 20, 52, 52, 12, WTint(44));
@@ -16871,7 +16909,7 @@ enum NotchAct {
     kNaShot,
     kNaCamera,
     kNaClipboard,
-    kNaSpotify,
+    kNaMusic,
     kNaUpdate,
     kNaLang,
     kNaPrivacy,
@@ -17934,11 +17972,9 @@ void NotchArt(WPaint& w, NcMedia const& m, float x, float y, float d, float r, f
         w.g->Restore(gs);
         return;
     }
-    if (NcIsSpotify(m) || !m.has) {
-        WFill(w, x, y, d, d, r, fade(Color(255, 24, 24, 24)));
-        DrawSpotifyLogo(w, x + d / 2, y + d / 2, d * 0.62f,
-                        fade(m.has ? kSpotifyGreen : Color(90, 255, 255, 255)),
-                        fade(Color(255, 18, 18, 18)));
+    if (NcIsMusic(m.app) || !m.has) {
+        WFill(w, x, y, d, d, r, fade(m.has ? kMusicRed : Color(255, 44, 44, 46)));
+        WGlyph(w, 0xEC4F, x + d / 2, y + d / 2, d * 0.42f, fade(kWWhite));
         return;
     }
     WFill(w, x, y, d, d, r, fade(pink));
@@ -17958,8 +17994,8 @@ void NotchDraw(WPaint& w, float X, float W, float H, float e) {
                      c.GetB());
     };
     const Color pink(255, 252, 60, 98), orange(255, 255, 159, 10), green(255, 48, 209, 88);
-    const bool spotify = NcIsSpotify(m);
-    const Color accent = spotify ? kSpotifyGreen : pink;
+    const bool music = NcIsMusic(m.app);
+    const Color accent = music ? kMusicRed : pink;
     const ULONGLONG nowTick = GetTickCount64();
     const bool timing = g_notch.timerEnd > nowTick, done = g_notch.doneUntil > nowTick;
     const bool charging = g_notch.chargeUntil > nowTick;
@@ -18056,7 +18092,7 @@ void NotchDraw(WPaint& w, float X, float W, float H, float e) {
                 }
             } else {
                 const bool next = k == 3;
-                WGlyph(w, next ? 0xE893 : 0xE892, X + 18, cy, 10, fade(kSpotifyGreen, ca));
+                WGlyph(w, next ? 0xE893 : 0xE892, X + 18, cy, 10, fade(kMusicRed, ca));
                 WText(w, next ? Tr(L"Next", L"Berikutnya") : Tr(L"Previous", L"Sebelumnya"),
                       X + 30, 0, W - 44, kNotchH, 10, FontStyleBold, fade(kWWhite, ca), 2);
             }
@@ -18081,7 +18117,7 @@ void NotchDraw(WPaint& w, float X, float W, float H, float e) {
                                             {0.7f, 0.4f, 1, 0.6f}, {0.4f, 0.8f, 0.6f, 1}};
             for (int i = 0; i < 4; i++) {
                 float bh = 4 + 9 * kLv[g_notch.phase % 4][i];
-                WFill(w, X + W - 30 + i * 4.5f, cy - bh / 2, 2.6f, bh, 1.3f, fade(kSpotifyGreen, ca));
+                WFill(w, X + W - 30 + i * 4.5f, cy - bh / 2, 2.6f, bh, 1.3f, fade(kMusicRed, ca));
             }
         }
     }
@@ -18185,13 +18221,11 @@ void NotchDraw(WPaint& w, float X, float W, float H, float e) {
             // Music.
             const float ax = Xp + 16, ay = y0 + 2, ad = 76;
             NotchArt(w, m, ax, ay, ad, 14, oa, pink);
-            add(ax, ay, ad, ad, kNaSpotify, 14);
+            add(ax, ay, ad, ad, kNaMusic, 14);
             if (m.has) {
                 const float bx = ax + ad - 17, by = ay + ad - 17;
-                if (spotify) {
-                    WCircle(w, bx + 8, by + 8, 21, fade(Color(255, 0, 0, 0), oa));
-                    DrawSpotifyLogo(w, bx + 8, by + 8, 17, fade(kSpotifyGreen, oa),
-                                    fade(Color(255, 0, 0, 0), oa));
+                if (music) {
+                    DrawMusicLogo(w, bx + 8.5f, by + 8.5f, 19, fade(kMusicRed, oa), fade(kWWhite, oa));
                 } else {
                     WFill(w, bx - 1, by - 1, 19, 19, 5, fade(pink, oa));
                     WGlyph(w, 0xE8D6, bx + 8.5f, by + 8.5f, 8, fade(kWWhite, oa));
@@ -18206,7 +18240,7 @@ void NotchDraw(WPaint& w, float X, float W, float H, float e) {
                 WText(w, m.artist.c_str(), tx, ay + 33, tw, 14, 8.5f, FontStyleRegular,
                       fade(kWDim, oa));
             } else {
-                WText(w, L"Spotify", tx, ay + 4, tw, 16, 10.5f, FontStyleBold, fade(kWWhite, oa));
+                WText(w, L"Music", tx, ay + 4, tw, 16, 10.5f, FontStyleBold, fade(kWWhite, oa));
                 WText(w, Tr(L"Nothing playing", L"Tidak ada lagu"), tx, ay + 20, tw, 14, 8.5f,
                       FontStyleRegular, fade(kWDim, oa));
             }
@@ -19073,15 +19107,15 @@ void NotchAction(int act) {
             }
             if (!has && act == kNaToggle) {
                 NotchSetOpen(false);
-                OpenSpotify();
+                OpenMusic(L"play:");
             } else if (has) {
                 NcMediaWork(g_notch.hwnd, act - kNaPrev + 1);
             }
             break;
         }
-        case kNaSpotify:
+        case kNaMusic:
             NotchSetOpen(false);
-            OpenSpotify();
+            OpenMusic();
             break;
         case kNaUpdate: {
             // All in place: no Settings page.

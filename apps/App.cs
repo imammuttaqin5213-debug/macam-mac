@@ -1,4 +1,4 @@
-// System Settings: the menu on the left and the way between pages.
+﻿// System Settings: the menu on the left and the way between pages.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -18,13 +18,13 @@ static class Start
     static int Main(string[] a)
     {
         var only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault() ?? "";
-        return App.Run(a, "System Settings", page => { var w = new SettingsWin(); App.Win = w; w.Go(Pages.ById.ContainsKey(page) ? page : "general"); return w; }, dir =>
+        U.BlueSide = true; return App.Run(a, "System Settings", page => { var w = new SettingsWin(); App.Win = w; w.Go(Pages.ById.ContainsKey(page) ? page : "general"); return w; }, dir =>
         {
             if (only != "") App.Patience = 45;
-            foreach (var light in new[] { false, true })
+            foreach (var light in new[] { true, false })
             {
                 App.Win.Theme(light);
-                foreach (var p in Pages.All.Where(x => (only == "" || only.Split(',').Contains(x.Id)) && (!light || x.Id == "appearance" || x.Id == "general" || x.Id == "dock"))) { App.Win.Go(p.Id); App.Shot(System.IO.Path.Combine(dir, p.Id + (light ? "-light" : "") + ".png")); }
+                foreach (var p in Pages.All.Where(x => (only == "" || only.Split(',').Contains(x.Id)) && (light || x.Id == "appearance" || x.Id == "general" || x.Id == "dock"))) { App.Win.Go(p.Id); App.Shot(System.IO.Path.Combine(dir, p.Id + (light ? "" : "-dark") + ".png")); }
             }
             if (only == "" || only == "write") Pages.CheckWrites();
             Console.WriteLine("pages " + Pages.All.Count);
@@ -45,7 +45,7 @@ class SettingsWin : MacWin
     public SettingsWin() : base("System Settings", "settings.png", 740, 690, 226)
     {
         App.Win = this;
-        var fb = SearchBox(find); fb.Margin = new Thickness(10, 0, 10, 10); find.TextChanged += (s, e) => Menu();
+        var fb = SearchBox(find); fb.Margin = new Thickness(10, 6, 10, 10); find.TextChanged += (s, e) => Menu();
         find.PreviewKeyDown += (s, e) =>
         {
             if (e.Key == Key.Escape) find.Text = "";
@@ -55,7 +55,7 @@ class SettingsWin : MacWin
         side.SelectionChanged += (s, e) => { var it = side.SelectedItem as ListBoxItem; if (!quiet && it != null) Go((string)it.Tag); };
 
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 12, 0, 8) }; back = Tool(0xE76B, "Back", () => Step(-1)); fwd = Tool(0xE76C, "Forward", () => Step(1));
-        bar.Children.Add(back); bar.Children.Add(fwd); title.Margin = new Thickness(12, 0, 0, 0); bar.Children.Add(title); DockPanel.SetDock(bar, Side.Top); RightSide.Children.Add(bar); RightSide.Children.Add(body);
+        bar.Children.Add(Caps(back, U.Dyn(new Border { Width = 1, Height = 16 }, Border.BackgroundProperty, "Line"), fwd)); title.Margin = new Thickness(12, 0, 0, 0); bar.Children.Add(title); DockPanel.SetDock(bar, Side.Top); RightSide.Children.Add(bar); RightSide.Children.Add(body);
         PreviewMouseDown += (s, e) => { if (e.ChangedButton == MouseButton.XButton1) Step(-1); if (e.ChangedButton == MouseButton.XButton2) Step(1); };
         PreviewKeyDown += (s, e) => { if (Keyboard.Modifiers != ModifierKeys.Control) return; if (e.Key == Key.F) find.Focus(); if (e.Key == Key.OemOpenBrackets) Step(-1); if (e.Key == Key.OemCloseBrackets) Step(1); };
         Menu();
