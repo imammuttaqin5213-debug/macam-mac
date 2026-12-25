@@ -46,7 +46,20 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 - The boxes that Windows shows itself (volume, quick settings, notifications, menus) take the colours of the widgets and change with them. The emoji and clipboard panel keeps its own look.
 - App Lock, window buttons on the left, the genie animation and translucent windows.
 
-![The desktop with Photos and Weather](screenshots/desktop-apps.png)
+![The desktop with Photos and Music](screenshots/desktop-apps.png)
+
+## The desktop
+
+![Menu bar, Dynamic Island, clock, Spotlight, widgets, Control Center and Dock](screenshots/desktop.png)
+
+![The Dock](screenshots/dock.png)
+
+| | | |
+|---|---|---|
+| ![Control Center and the menu bar](screenshots/control-center.png) | ![Spotlight](screenshots/spotlight.png) | ![Clock and widgets](screenshots/widgets.png) |
+| Control Center and the menu bar | Spotlight | Clock and widgets |
+| ![Calendar panel](screenshots/calendar-panel.png) | ![Volume, in the colours of the widgets](screenshots/volume.png) | ![Face ID setup, out of the Dynamic Island](screenshots/face-id-setup.png) |
+| Calendar panel | Volume, in the colours of the widgets | Face ID setup, out of the Dynamic Island |
 
 ## The 34 apps
 
@@ -74,21 +87,25 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 | Disk Utility | System Information | Console |
 | ![Script Editor](screenshots/script-editor.png) | ![Print Center](screenshots/print-center.png) | ![Screenshot](screenshots/screenshot.png) |
 | Script Editor | Print Center | Screenshot |
+| ![Face ID](screenshots/face-id.png) |   |   |
+| Face ID |   |   |
 
 ## More pictures
 
 | | | |
 |---|---|---|
-| ![Dock with app names](screenshots/dock.png) | ![Genie minimize](screenshots/genie-minimize.png) | ![Desktop and Dock settings](screenshots/settings-dock.png) |
-| Dock with app names | Genie minimize | Desktop and Dock settings |
-| ![Dynamic Island settings](screenshots/settings-dynamic-island.png) | ![Control Center settings](screenshots/settings-control-center.png) | ![Spotlight settings](screenshots/settings-spotlight.png) |
-| Dynamic Island settings | Control Center settings | Spotlight settings |
-| ![Transparency and effects](screenshots/settings-effects.png) | ![Weather map](screenshots/weather-map.png) | ![Photo editing](screenshots/photos-edit.png) |
-| Transparency and effects | Weather map | Photo editing |
-| ![Music songs](screenshots/music-songs.png) | ![Scientific calculator](screenshots/calculator-scientific.png) | ![Timers](screenshots/clock-timers.png) |
-| Music songs | Scientific calculator | Timers |
+| ![Desktop and Dock settings](screenshots/settings-dock.png) | ![Dynamic Island settings](screenshots/settings-dynamic-island.png) | ![Control Center settings](screenshots/settings-control-center.png) |
+| Desktop and Dock settings | Dynamic Island settings | Control Center settings |
+| ![Spotlight settings](screenshots/settings-spotlight.png) | ![Transparency and effects](screenshots/settings-effects.png) | ![Weather map](screenshots/weather-map.png) |
+| Spotlight settings | Transparency and effects | Weather map |
+| ![One photo](screenshots/photos-one.png) | ![Music songs](screenshots/music-songs.png) | ![Scientific calculator](screenshots/calculator-scientific.png) |
+| One photo | Music songs | Scientific calculator |
+| ![Timers](screenshots/clock-timers.png) | ![Calendar week](screenshots/calendar-week.png) | ![Reminders in columns](screenshots/reminders-columns.png) |
+| Timers | Calendar week | Reminders in columns |
+| ![Finder as a list](screenshots/finder-list.png) | ![3D graph](screenshots/grapher-3d.png) |   |
+| Finder as a list | 3D graph |   |
 
-The app pictures come from each app's self-check (`--shots`) with sample data. Private names in the desktop, Finder, Activity Monitor and Disk Utility pictures are replaced, and app windows and the laptop are composed into the first two pictures. The photographs are CC0 (Unsplash, through [Wikimedia Commons](https://commons.wikimedia.org/)).
+The pictures show the light theme. The app pictures come from each app's self-check (`--shots`) with sample data. Names of the PC, its Wi-Fi and its programs are replaced in the desktop, Finder, Activity Monitor and System Information pictures; the app windows and the laptop are composed into the first two pictures, and the video frame into the QuickTime picture. The photographs are CC0 (Unsplash, through [Wikimedia Commons](https://commons.wikimedia.org/)).
 
 ## Privacy
 

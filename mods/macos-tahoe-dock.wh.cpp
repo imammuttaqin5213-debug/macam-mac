@@ -699,7 +699,8 @@ GlassTone GlassPalette(bool light, bool over) {
         return GlassTone{(BYTE)(g_macStyle == 2 ? 168 : g_macStyle == 1 ? 132 : 150), 246, 247, 250};  // Over a blurred backdrop.
     }
     if (light) {
-        return GlassTone{242, 252, 252, 253};  // White, whatever the wallpaper.
+        // White glass that the wallpaper shows through; a dark one needs more white for the dark text.
+        return GlassTone{(BYTE)(g_wallBright ? 130 : 185), 252, 252, 253};
     }
     if (g_macStyle == 0 && g_widgetStyle != 1) {
         return GlassTone{(BYTE)(over ? 118 : 170), 28, 26, 32};  // Golden Gate: even, a little lighter.
@@ -8816,7 +8817,11 @@ void MeasureWallpaper() {
     Gdiplus::Bitmap to(W, H, PixelFormat32bppRGB);
     Gdiplus::Graphics g(&to);
     g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
-    g.DrawImage(&src, 0, 0, W, H);
+    // Mirrored past its edges: otherwise the outer rows mix with black and read too dark.
+    Gdiplus::ImageAttributes edge;
+    edge.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+    g.DrawImage(&src, Gdiplus::Rect(0, 0, W, H), 0, 0, (int)src.GetWidth(), (int)src.GetHeight(),
+                Gdiplus::UnitPixel, &edge);
     double sum[3]{}, top = 0, clock = 0;
     for (int y = 0; y < H; y++) {
         for (int x = 0; x < W; x++) {
