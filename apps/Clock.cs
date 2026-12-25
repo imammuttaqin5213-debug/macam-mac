@@ -33,7 +33,7 @@ class ClockWin : MacWin
     {
         App.Win = this; Plain(); MinWidth = 600; MinHeight = 420; Load(); tab = App.Testing ? 0 : Math.Max(0, Math.Min(3, Reg.Int(@"HKCU\Software\MacamMac", "clockTab", 0))); plus = Tool(0xE710, "Add", Add, 15); var pc = Caps(plus); pc.HorizontalAlignment = HorizontalAlignment.Right; pc.VerticalAlignment = VerticalAlignment.Top; pc.Margin = new Thickness(0, 9, 11, 0); add = pc; TopBar.Children.Add(tabs); TopBar.Children.Add(pc); LeftSide.Children.Add(body);
         PreviewKeyDown += (s, e) => { bool c = Keyboard.Modifiers == ModifierKeys.Control; if (c && e.Key >= Key.D1 && e.Key <= Key.D4) { See(e.Key - Key.D1); e.Handled = true; } else if (c && e.Key == Key.N && tab != 2) { Add(); e.Handled = true; } else if (e.Key == Key.Space && tab == 2 && !(Keyboard.FocusedElement is Button)) { StartStop(); e.Handled = true; } };
-        K.Every(50, () => { Rang(); int sec = DateTime.Now.Second; if (WindowState == WindowState.Minimized || !IsActive && tab != 2 && sec == shown) return; shown = sec; foreach (var a in live.ToArray()) a(); }); See(tab); Plan();   // Behind other windows the hands move once a second.
+        K.Every(100, () => { Rang(); int sec = DateTime.Now.Second; if (WindowState == WindowState.Minimized || !IsActive && tab != 2 && sec == shown) return; shown = sec; foreach (var a in live.ToArray()) a(); }); See(tab); Plan();   // Behind other windows the hands move once a second. In a tenth of one the second hand goes less than a pixel.
     }
     void Load()
     {

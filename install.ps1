@@ -1,4 +1,4 @@
-# Macam Mac installer: Windhawk (if missing), the dock mod, the 33 Mac apps, the Finder
+# Macam Mac installer: Windhawk (if missing), the dock mod, the 34 Mac apps, the Finder
 # file picker, the pop-up colours and the two patched catalog mods. Double-click Install.cmd, or run in PowerShell:
 #   irm https://raw.githubusercontent.com/imammuttaqin5213-debug/macam-mac/main/install.ps1 | iex
 # It asks for administrator permission once. Running it again updates and keeps your settings.
@@ -88,10 +88,11 @@ try {
     Step 'Building the Mac apps'
     & "$Src\apps\build.ps1" | Where-Object { $_ -notmatch 'CS0618' }
     $dst = "$env:ProgramFiles\Macam Mac"; New-Item -ItemType Directory -Force "$dst\icons" | Out-Null
-    $apps = Get-ChildItem "$Src\apps\out\*.exe"; if ($apps.Count -lt 33) { throw "Building the apps failed: $($apps.Count) of 33" }
+    $apps = Get-ChildItem "$Src\apps\out\*.exe"; if ($apps.Count -lt 34) { throw "Building the apps failed: $($apps.Count) of 34" }
     Get-Process | Where-Object { $_.Path -like "$dst\*" } | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(6000) }
     $apps | Copy-Item -Destination $dst -Force
     Copy-Item "$Src\apps\out\*.dll" $dst -Force   # Microsoft's web view, for YouTube Music in Music.
+    New-Item -ItemType Directory -Force "$dst\face" | Out-Null; Copy-Item "$Src\apps\out\face\*.onnx" "$dst\face" -Force   # The two models of Face ID.
     Copy-Item "$Src\icons\*.png", "$Src\icons\map.txt" "$dst\icons" -Force
     foreach ($d in 'dark', 'clear', 'tinted') { Copy-Item "$Src\icons\$d" "$dst\icons" -Recurse -Force }
     # Shortcuts, so that Start, search and Launchpad find them.
@@ -160,6 +161,8 @@ try {
             if (-not $t.Contains($at)) { throw "$m does not have the expected source" }
             [IO.File]::WriteAllText($p, $t.Replace($at, [IO.File]::ReadAllText("$Src\mods\third-party\volume-window.txt").Replace("`r`n", "`n") + "`n" + $at))
         }
+        [IO.File]::WriteAllText($p, (Add-ThemeColors ([IO.File]::ReadAllText($p)) ([IO.File]::ReadAllText("$Src\mods\third-party\theme-colors.txt"))))
+        if (Test-Path "$reg\$id\Settings") { Remove-Item "$reg\$id\Settings" -Recurse }  # Our own styles of an older version.
         $ver = Build-Mod $id $p @('64'); Register-Mod $id $p @('64') $ver 'x86-64' @{} (Get-PopupSettings $m)
     }
 

@@ -145,7 +145,7 @@ static class Hits
 // Plays a file or an address, and shows it to Windows: the media keys, the lock screen and the Now Playing widget of the dock.
 class Deck
 {
-    readonly Windows.Media.Playback.MediaPlayer p = new Windows.Media.Playback.MediaPlayer(); readonly Windows.Media.SystemMediaTransportControls c; double told = -9; int turn;
+    readonly Windows.Media.Playback.MediaPlayer p = new Windows.Media.Playback.MediaPlayer(); readonly Windows.Media.SystemMediaTransportControls c; double told = -9; int turn; public Tube Far;   // Where the sound comes from when YouTube Music plays the song.
     public event Action Ended = delegate { }, Failed = delegate { }, Toggled = delegate { }; public event Action<int> Skipped = delegate { };
     public Deck(System.Windows.Threading.Dispatcher d)
     {
@@ -153,21 +153,26 @@ class Deck
         p.CommandManager.IsEnabled = false; c = p.SystemMediaTransportControls; if (App.Testing) { c.IsEnabled = false; return; } c.IsEnabled = c.IsPlayEnabled = c.IsPauseEnabled = c.IsNextEnabled = c.IsPreviousEnabled = true;
         c.ButtonPressed += (s, e) => { var b = e.Button; ui(() => { if (b == Windows.Media.SystemMediaTransportControlsButton.Next) Skipped(1); else if (b == Windows.Media.SystemMediaTransportControlsButton.Previous) Skipped(-1); else Toggled(); }); };
     }
-    public double Volume { get { return p.Volume; } set { p.Volume = Math.Max(0, Math.Min(1, value)); } }
-    public double Length { get { var s = p.PlaybackSession.NaturalDuration.TotalSeconds; return s > 1e6 ? 0 : s; } }   // 0 for live radio.
-    public double Position { get { return p.PlaybackSession.Position.TotalSeconds; } set { p.PlaybackSession.Position = TimeSpan.FromSeconds(Math.Max(0, value)); told = -9; } }
-    public bool Loading { get { var s = p.PlaybackSession.PlaybackState; return s == Windows.Media.Playback.MediaPlaybackState.Opening || s == Windows.Media.Playback.MediaPlaybackState.Buffering; } }
-    public void Open(Song s, Func<byte[]> cover)
+    double loud = 1; public double Volume { get { return loud; } set { loud = p.Volume = Math.Max(0, Math.Min(1, value)); if (Far != null) Far.Volume(loud); } }
+    public double Length { get { if (Far != null) return Far.Length; var s = p.PlaybackSession.NaturalDuration.TotalSeconds; return s > 1e6 ? 0 : s; } }   // 0 for live radio.
+    public double Position { get { return Far != null ? Far.Position : p.PlaybackSession.Position.TotalSeconds; } set { if (Far != null) Far.Seek(Math.Max(0, value)); else p.PlaybackSession.Position = TimeSpan.FromSeconds(Math.Max(0, value)); told = -9; } }
+    public bool Loading { get { if (Far != null) return Far.Busy; var s = p.PlaybackSession.PlaybackState; return s == Windows.Media.Playback.MediaPlaybackState.Opening || s == Windows.Media.Playback.MediaPlaybackState.Buffering; } }
+    public void Open(Song s, Func<byte[]> cover, Tube far = null)
     {
-        int t = ++turn; told = -9; p.Source = s.Online ? Windows.Media.Core.MediaSource.CreateFromUri(new Uri(s.File)) : Windows.Media.Core.MediaSource.CreateFromStorageFile(Files.Wait(Windows.Storage.StorageFile.GetFileFromPathAsync(s.File))); if (App.Testing) return;
+        if (Far != null && far == null) Far.Drop(); Far = far; if (far != null) { p.Pause(); p.Source = null; far.Song(s.Title, s.Artist, s.Secs); far.Volume(loud); } else p.Source = s.Online ? Windows.Media.Core.MediaSource.CreateFromUri(new Uri(s.File)) : Windows.Media.Core.MediaSource.CreateFromStorageFile(Files.Wait(Windows.Storage.StorageFile.GetFileFromPathAsync(s.File))); Show(s, cover);
+    }
+    public void Show(Song s, Func<byte[]> cover)
+    {
+        int t = ++turn; told = -9; if (App.Testing) return;
         Action<byte[]> show = b => { var u = c.DisplayUpdater; u.Type = Windows.Media.MediaPlaybackType.Music; u.MusicProperties.Title = s.Title; u.MusicProperties.Artist = s.Artist; u.MusicProperties.AlbumTitle = s.Album; u.Thumbnail = b == null ? null : Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(Mem(b)); u.Update(); };
         show(null); U.Async(cover, b => { if (t == turn && b != null) show(b); }, e => { });
     }
     static Windows.Storage.Streams.InMemoryRandomAccessStream Mem(byte[] b) { var m = new Windows.Storage.Streams.InMemoryRandomAccessStream(); var w = new Windows.Storage.Streams.DataWriter(m); w.WriteBytes(b); var op = w.StoreAsync(); while (op.Status == Windows.Foundation.AsyncStatus.Started) System.Threading.Thread.Sleep(1); w.DetachStream(); m.Seek(0); return m; }
+    public void State(bool playing) { State(playing ? Windows.Media.MediaPlaybackStatus.Playing : Windows.Media.MediaPlaybackStatus.Paused); }
     void State(Windows.Media.MediaPlaybackStatus s) { if (!App.Testing) c.PlaybackStatus = s; }
-    public void Play() { p.Play(); State(Windows.Media.MediaPlaybackStatus.Playing); told = -9; }
-    public void Pause() { p.Pause(); State(Windows.Media.MediaPlaybackStatus.Paused); told = -9; }
-    public void Stop() { p.Pause(); p.PlaybackSession.Position = TimeSpan.Zero; State(Windows.Media.MediaPlaybackStatus.Stopped); }
+    public void Play() { if (Far != null) Far.Play(); else p.Play(); State(Windows.Media.MediaPlaybackStatus.Playing); told = -9; }
+    public void Pause() { if (Far != null) Far.Pause(); else p.Pause(); State(Windows.Media.MediaPlaybackStatus.Paused); told = -9; }
+    public void Stop() { if (Far != null) Far.Drop(); Far = null; p.Pause(); p.PlaybackSession.Position = TimeSpan.Zero; State(Windows.Media.MediaPlaybackStatus.Stopped); }
     // Tells Windows where the song is, now and then; it counts on by itself in between.
     public void Tell() { double now = Position; if (App.Testing || Math.Abs(now - told) < 5) return; told = now; c.UpdateTimelineProperties(new Windows.Media.SystemMediaTransportControlsTimelineProperties { StartTime = TimeSpan.Zero, MinSeekTime = TimeSpan.Zero, Position = TimeSpan.FromSeconds(now), MaxSeekTime = TimeSpan.FromSeconds(Length), EndTime = TimeSpan.FromSeconds(Length) }); }
 }

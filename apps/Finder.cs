@@ -31,7 +31,7 @@ static class Start
     [STAThread]
     static int Main(string[] a)
     {
-        U.SideTone = 0xEDEDED; U.Flush = true;
+        U.SideTone = 0xEDEDED;
         // --pick=<file>: another app wants files, as its Open dialog; the paths go there, one a line.
         Func<string, string> opt = k => a.Where(x => x.StartsWith("--" + k + "=")).Select(x => x.Substring(k.Length + 3)).FirstOrDefault();
         FinderWin.PickOut = opt("pick"); FinderWin.PickMany = a.Contains("--multi"); FinderWin.PickDirs = a.Contains("--folders"); FinderWin.PickTitle = opt("title");
@@ -186,7 +186,7 @@ class FinderWin : MacWin
     void Places()
     {
         quiet = true; side.Items.Clear(); object now = null;
-        Action<string> head = t => { var h = U.T(t, 11, true, "Text2"); side.Items.Add(new ListBoxItem { Content = h, IsEnabled = false, Height = 24, Margin = new Thickness(0, side.Items.Count == 0 ? 0 : 10, 0, 0) }); };
+        Action<string> head = t => { var h = U.T(U.Look == 3 ? t.ToUpper() : t, 11, true, U.Look == 3 ? "SideCap" : "Text2"); side.Items.Add(new ListBoxItem { Content = h, IsEnabled = false, Height = 24, Margin = new Thickness(0, side.Items.Count == 0 ? 0 : 10, 0, 0) }); };
         Action<string, string, object, uint, string> put = (id, name, sign, dot, tone) =>
         {
             var r = new StackPanel { Orientation = Orientation.Horizontal }; FrameworkElement i = dot != 0 ? new Ellipse { Width = 11, Height = 11, Fill = U.B(dot), Margin = new Thickness(3.5, 0, 3.5, 0) } : sign is string ? U.Dyn(new System.Windows.Shapes.Path { Data = Geometry.Parse((string)sign), StrokeThickness = 1.45, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Height = 16, VerticalAlignment = VerticalAlignment.Center }, Shape.StrokeProperty, tone) : U.Icon((int)sign, 15, tone); if (dot == 0) i.Width = 18; r.Children.Add(i);
@@ -359,7 +359,7 @@ class FinderWin : MacWin
             {
                 var me = i; var d = new DockPanel { Height = 24, Margin = new Thickness(8, 0, 8, 0) }; var pic = new Image { Width = 17, Height = 17, Source = i.Dir ? FolderPic(i.Path) : null }; RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.HighQuality); d.Children.Add(pic); if (i.Dir) { var ch = U.Icon(0xE76C, 8, "Text2"); DockPanel.SetDock(ch, Side.Right); d.Children.Add(ch); }
                 var t = U.T(i.Name); t.Margin = new Thickness(7, 0, 4, 1); d.Children.Add(t); var it = new ListBoxItem { Tag = i, Content = new Border { CornerRadius = new CornerRadius(6), Child = d } }; AutomationProperties.SetName(it, i.Name); it.PreviewMouseLeftButtonUp += (s, e) => { e.Handled = true; click(me); };
-                if (string.Equals(i.Path, mark, StringComparison.OrdinalIgnoreCase)) { on = it; U.Dyn((Border)it.Content, Border.BackgroundProperty, "Sel"); }
+                if (string.Equals(i.Path, mark, StringComparison.OrdinalIgnoreCase)) { on = it; U.Dyn((Border)it.Content, Border.BackgroundProperty, "Sel"); if (U.Look == 3) it.Resources["Text"] = it.Resources["Text2"] = Brushes.White; }
                 if (!i.Dir) it.Loaded += (s, e) => { if (pic.Source != null) return; var key = me.Path + "|" + me.Mod.Ticks; BitmapSource had; if (cache.TryGetValue(key, out had)) { pic.Source = had; return; } U.Async(() => Win.AppIcon(me.Path, 128, true), b => { pic.Source = b ?? Blank; if (b != null) cache[key] = b; }); };
                 l.Items.Add(it);
             }

@@ -27,15 +27,15 @@ static class U
     public static bool GrayPage;   // Journal: white cards on a gray page.
     public static bool BlueSide;   // System Settings marks its page in the accent color; the other apps in gray, as on macOS Tahoe.
     public static uint Own;   // An accent color of the app itself, 0: the one chosen in System Settings.
-    public static bool Flush = true;   // The sidebar reaches the edge of the window, as in every reference picture.
+    public static int Look = 1;   // 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
     public static bool Light, RefDark;   // RefDark: an app whose reference picture is dark.
     public static uint SideTone = 0xFAFAFA, WinTone, LightTone;   // WinTone: the window color of an app that is always dark.
     // look: 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
     public static void Theme(bool light, uint accent, bool glass, int look)
     {
         Action<string, uint, byte> s = (k, c, a) => Res[k] = B(c, a); bool wall = glass && (look == 1 || look == 2);
-        Light = light; s("Accent", accent, 255);
-        s("Text", light ? 0x1D1D1Fu : 0xF2F2F4u, 255); s("Text2", light ? 0x7B7B80u : 0x9A9A9Fu, 255);
+        Light = light; Look = look; s("Accent", accent, 255); Res["Gloss"] = Brushes.Transparent; s("SideCap", 0x6E7C8C, 255);
+        s("Text", light ? 0x1D1D1Fu : 0xF2F2F4u, 255); s("Text2", look == 3 && !RefDark ? 0x55555Au : light ? 0x7B7B80u : 0x9A9A9Fu, 255);
         s("Win", light ? 0xF2F2F4u : look == 2 ? 0x232425u : 0x1E1E1Eu, 255); s("SideBg", light ? SideTone : 0x242426u, wall && !light ? look == 1 ? (byte)150 : (byte)105 : (byte)255);
         s("Card", light ? 0xFFFFFFu : look == 2 ? 0x292A2Bu : 0x2C2C2Du, 255); s("Line", light ? 0x000000u : 0xFFFFFFu, light ? (byte)22 : (byte)20);
         s("Edge", light ? 0x000000u : 0xFFFFFFu, 38); s("Ctl", light ? 0x000000u : 0xFFFFFFu, light ? (byte)18 : (byte)30);
@@ -45,8 +45,23 @@ static class U
         if (WinTone != 0 && !light) s("Win", WinTone, 255); if (LightTone != 0 && light) s("Win", LightTone, 255);
         bool blue = BlueSide || look == 3; Res["Sel"] = blue ? Res["Accent"] : light ? B(0x000000, 23) : Res["Track"]; Res["SelText"] = blue ? Brushes.White : Res["Text"]; s("Caps", light ? 0xFFFFFFu : 0x333335u, 255);
         s("Rim", light ? 0x000000u : 0xFFFFFFu, light ? (byte)13 : (byte)34);
-        if (look != 3) return;
-        s("SideBg", 0xD6DDE5, 255); s("Edge", 0x000000, 90); s("Card", 0xF7F7F7, 255); Res["Win"] = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(0xC9C9C9), 0), new GradientStop(C(0xA9A9A9), .08), new GradientStop(C(0xEDEDED), .0801), new GradientStop(C(0xEDEDED), 1) }, 90);
+        if (look == 2)
+        {
+            // Sequoia: flat toolbars, a light gray window and a darker sidebar.
+            Res["Caps"] = Res["Rim"] = Brushes.Transparent; if (light && LightTone == 0 && (BlueSide || GrayPage)) s("Win", 0xEDEDEC, 255); if (light) s("SideBg", 0xE1E0DF, 255);
+        }
+        Res["WinTop"] = Res["Win"]; Res["SideTop"] = Res["SideBg"]; if (look != 3 || RefDark) return;   // An app that is always dark keeps its own colors.
+        // One gray title bar over the whole window, glossy blue for what is chosen, small gel buttons.
+        uint pg = BlueSide || GrayPage ? 0xEDEDEDu : 0xFFFFFFu; s("Win", pg, 255); s("SideBg", 0xD6DDE5, 255); s("Edge", 0x000000, 90); s("Card", 0xF7F7F7, 255); s("Rim", 0x000000, 105); s("SelText", 0xFFFFFF, 255);
+        Res["WinTop"] = Bar(pg); Res["SideTop"] = Bar(0xD6DDE5); Res["Sel"] = Fall(0x4580C8, 0, 0x578ED2, .05, 0x1A57AD, 1); Res["Caps"] = Fall(0xFDFDFD, 0, 0xE4E4E4, .5, 0xD2D2D2, 1);
+        var gl = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(0xFFFFFF, 200), 0), new GradientStop(C(0xFFFFFF, 60), .44), new GradientStop(C(0xFFFFFF, 0), .55), new GradientStop(C(0xFFFFFF, 120), 1) }, 90); gl.Freeze(); Res["Gloss"] = gl;
+    }
+    static Brush Fall(uint a, double x, uint b, double y, uint c, double z) { var g = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(a), x), new GradientStop(C(b), y), new GradientStop(C(c), z) }, 90); g.Freeze(); return g; }
+    // The gray of a Leopard title bar over the first 54 points, the page's own color below it.
+    static Brush Bar(uint page)
+    {
+        var g = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(0, 100) };
+        g.GradientStops.Add(new GradientStop(C(0xC5C5C5), 0)); g.GradientStops.Add(new GradientStop(C(0x969696), .53)); g.GradientStops.Add(new GradientStop(C(0x555555), .5301)); g.GradientStops.Add(new GradientStop(C(0x555555), .54)); g.GradientStops.Add(new GradientStop(C(page), .5401)); g.Freeze(); return g;
     }
 
     public static TextBlock T(string s, double size = 13, bool bold = false, string brush = "Text", bool wrap = false)
@@ -289,6 +304,12 @@ class Glass : Border
     public Glass() { U.Dyn(this, BackgroundProperty, "Caps"); U.Dyn(this, BorderBrushProperty, "Rim"); BorderThickness = new Thickness(1); }
     protected override void OnRender(DrawingContext dc)
     {
+        if (U.Look >= 2)
+        {
+            // Small corners before Tahoe; a search field keeps a fill of its own, round in Leopard.
+            bool field = Child is Grid, old = U.Look == 3; double r = ActualHeight > 100 ? 8 : field && old ? ActualHeight / 2 : Math.Min(CornerRadius.TopLeft, old ? 4 : 6);
+            dc.DrawRoundedRectangle(ActualHeight > 100 ? (Brush)U.Res["Card"] : field ? old ? Brushes.White : (Brush)U.Res["Ctl"] : Background, new Pen(BorderBrush, 1), new Rect(.5, .5, Math.Max(0, ActualWidth - 1), Math.Max(0, ActualHeight - 1)), r, r); return;
+        }
         if (U.Light) for (double i = 1; i <= 6; i += 1.25) dc.DrawRoundedRectangle(halo, null, new Rect(-i, -i + 1.5, ActualWidth + 2 * i, ActualHeight + 2 * i), CornerRadius.TopLeft + i, CornerRadius.TopLeft + i);
         base.OnRender(dc);
     }

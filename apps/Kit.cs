@@ -23,20 +23,23 @@ static class Store
     {
         get
         {
-            if (dir == null) { dir = App.Testing ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MacamMacCheck" + System.Diagnostics.Process.GetCurrentProcess().Id) : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Macam Mac"); Directory.CreateDirectory(dir); }
+            if (dir == null) { dir = App.Testing ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MacamMacCheck" + System.Diagnostics.Process.GetCurrentProcess().Id) : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Macam Mac"); if (App.Testing && Directory.Exists(dir)) Directory.Delete(dir, true);   /* Left by an older check with the same process number. */ Directory.CreateDirectory(dir); }
             return dir;
         }
     }
     public static string File(string name) { return System.IO.Path.Combine(Dir, name); }
     public static List<string[]> Read(string name)
     {
-        var f = File(name); if (!System.IO.File.Exists(f)) return new List<string[]>();
+        var f = File(name); if (Lost(f) && !Lost(f + ".bak")) f += ".bak"; if (!System.IO.File.Exists(f)) return new List<string[]>();
         return System.IO.File.ReadAllLines(f, Encoding.UTF8).Where(l => l != "").Select(l => l.Split('\t').Select(Un).ToArray()).ToList();
     }
+    // A power cut can leave a file that is empty or full of zeros; the copy from before that is still good.
+    static bool Lost(string f) { if (!System.IO.File.Exists(f)) return true; using (var s = System.IO.File.OpenRead(f)) return s.ReadByte() <= 0; }
     public static void Write(string name, IEnumerable<string[]> rows) { Bytes(name, new UTF8Encoding(false).GetBytes(string.Join("\r\n", rows.Select(r => string.Join("\t", r.Select(Esc)))) + "\r\n")); }
     public static void Bytes(string name, byte[] b)
     {
-        var f = File(name); var t = f + ".tmp"; System.IO.File.WriteAllBytes(t, b);
+        var f = File(name); var t = f + ".tmp"; using (var s = new FileStream(t, FileMode.Create)) { s.Write(b, 0, b.Length); s.Flush(true); }
+        if (Lost(f)) System.IO.File.Delete(f);   // A damaged file must not replace the good copy.
         if (System.IO.File.Exists(f)) System.IO.File.Replace(t, f, f + ".bak"); else System.IO.File.Move(t, f);
     }
     static string Esc(string s) { return (s ?? "").Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\r", "").Replace("\n", "\\n"); }

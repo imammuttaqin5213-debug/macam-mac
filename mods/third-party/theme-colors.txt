@@ -1,0 +1,155 @@
+// Local change: the colours of these pop-ups follow System Settings >
+// Appearance. The macOS dock mod keeps the choice (style, macOS model, bright
+// wallpaper) in Software\MacamMac\Look; light or dark comes from Windows.
+#include <atomic>
+#include <mutex>
+
+DWORD MacLook() {
+    auto read = [](PCWSTR key, PCWSTR name, DWORD otherwise) {
+        DWORD v = 0, n = sizeof(v);
+        return RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD,
+                            nullptr, &v, &n) == ERROR_SUCCESS
+                   ? v
+                   : otherwise;
+    };
+    const DWORD light = read(
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"AppsUseLightTheme", 0);
+    return (read(L"Software\\MacamMac\\Look", L"look", 0x10) & 0x1FF) |
+           (light ? 0x1000 : 0);
+}
+
+std::vector<std::wstring> MacConstants() {
+    const DWORD look = MacLook();
+    const int style = std::min<int>(look & 15, 3);        // Default, Dark, Clear, Tinted.
+    const int model = std::min<int>(look >> 4 & 15, 3);   // Golden Gate, Tahoe, Sequoia, Leopard.
+    const bool bright = look & 0x100;
+    const bool light =
+        style != 1 && style != 2 && (model == 3 || (look & 0x1000));
+    const bool old = model >= 2;
+    PCWSTR tint = style == 3   ? (light ? L"BED6E4EC" : L"B0345262")
+                  : style == 2 ? (bright ? L"5C182028" : L"10FFFFFF")
+                  : style == 1 ? L"C8141418"
+                  : model == 3 ? L"F6F4F4F5"
+                  : light ? (model == 2   ? L"A8F6F7FA"
+                             : model == 1 ? L"84F6F7FA"
+                                          : L"96F6F7FA")
+                  : model == 0 ? L"761C1A20"
+                  : model == 2 ? L"AC28282C"
+                               : L"480C121E";
+    auto rim = [](PCWSTR a, PCWSTR b, PCWSTR from, PCWSTR to, PCWSTR c) {
+        std::wstring s =
+            L"<LinearGradientBrush StartPoint=\"0,0\" EndPoint=\"0,1\">";
+        for (auto [alpha, at] : {std::pair{a, L"0"}, {b, from}, {b, to}, {c, L"1"}}) {
+            s += std::wstring(L"<GradientStop Color=\"#") + alpha +
+                 L"\" Offset=\"" + at + L"\"/>";
+        }
+        return s + L"</LinearGradientBrush>";
+    };
+    auto even = [&](PCWSTR c) { return rim(c, c, L"0.3", L"0.7", c); };
+    const std::wstring edge =
+        style == 2 ? rim(L"A0FFFFFF", L"4CFFFFFF", L"0.4", L"0.6", L"84FFFFFF")
+        : model == 0 ? rim(L"B0FFFFFF", L"58FFFFFF", L"0.3", L"0.7", L"B0FFFFFF")
+        : model == 1 ? rim(L"C8FFFFFF", L"40FFFFFF", L"0.45", L"0.46", L"80FFFFFF")
+        : model == 2 ? even(light ? L"38000000" : L"48FFFFFF")
+                     : even(L"5C000000");
+    const std::wstring t = tint;
+    static const PCWSTR big[] = {L"22", L"22", L"14", L"5"},
+                        mid[] = {L"18", L"18", L"12", L"5"},
+                        menu[] = {L"12", L"12", L"6", L"4"},
+                        tip[] = {L"10", L"10", L"5", L"2"},
+                        small_[] = {L"14", L"14", L"9", L"4"};
+    // What is switched on: white, black on light glass, blue before Tahoe.
+    const std::wstring on = old ? L"007AFF" : light ? L"1C1C1E" : L"FFFFFF";
+    PCWSTR onInk = old || light ? L"#FFFFFFFF"
+                   : style == 2 ? L"#FF1A76E2"
+                                : L"#FF1C1C1E";
+    std::vector<std::wstring> r;
+    auto add = [&](PCWSTR name, std::wstring value) {
+        r.push_back(std::wstring(name) + L"=" + value);
+    };
+    add(L"MacGlass", L"<WindhawkBlur BlurAmount=\"18\" TintColor=\"#" + t +
+                         L"\" FallbackColor=\"#FF" +
+                         (style == 2 ? L"3A4048" : t.substr(2)) + L"\"/>");
+    add(L"MacEdge", edge);
+    add(L"MacTheme", light ? L"Light" : L"Dark");
+    add(L"MacInk", light ? L"#FF1D1D1F" : L"#FFFFFFFF");
+    add(L"MacTrack", light ? L"#30000000" : L"#40FFFFFF");
+    add(L"MacFill", light && !old ? L"#FF1C1C1E" : L"#FFFFFFFF");
+    add(L"MacFilmRest", light ? old ? L"#80FFFFFF" : L"#14000000" : L"#1EFFFFFF");
+    add(L"MacFilmOver", light ? old ? L"#A0FFFFFF" : L"#20000000" : L"#33FFFFFF");
+    add(L"MacFilmDown", light ? old ? L"#C0FFFFFF" : L"#2C000000" : L"#44FFFFFF");
+    add(L"MacFilmOff", light ? old ? L"#40FFFFFF" : L"#0A000000" : L"#10FFFFFF");
+    add(L"MacOnRest", L"#FF" + on);
+    add(L"MacOnOver", L"#E6" + on);
+    add(L"MacOnDown", L"#CC" + on);
+    add(L"MacOnInk", onInk);
+    add(L"MacRoundBig", big[model]);
+    add(L"MacRoundMid", mid[model]);
+    add(L"MacRoundMenu", menu[model]);
+    add(L"MacRoundTip", tip[model]);
+    add(L"MacRoundSmall", small_[model]);
+    return r;
+}
+
+void MacReapply();
+std::mutex g_macBusy;
+HANDLE g_macStop = nullptr, g_macThread = nullptr;
+
+// Applies the styles again when the choice changes.
+DWORD WINAPI MacWatch(LPVOID was) {
+    DWORD last = (DWORD)(ULONG_PTR)was;
+    HKEY keys[2]{};
+    PCWSTR names[2] = {
+        L"Software\\MacamMac\\Look",
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"};
+    HANDLE ev[3] = {g_macStop, CreateEventW(nullptr, FALSE, FALSE, nullptr),
+                    CreateEventW(nullptr, FALSE, FALSE, nullptr)};
+    for (;;) {
+        for (int i = 0; i < 2; i++) {
+            if (!keys[i] && RegOpenKeyExW(HKEY_CURRENT_USER, names[i], 0,
+                                          KEY_READ, &keys[i]) != ERROR_SUCCESS) {
+                keys[i] = nullptr;
+            }
+            if (keys[i]) {
+                RegNotifyChangeKeyValue(keys[i], FALSE, REG_NOTIFY_CHANGE_LAST_SET,
+                                        ev[i + 1], TRUE);
+            }
+        }
+        if (const DWORD now = MacLook(); now != last) {
+            last = now;
+            MacReapply();
+        }
+        // Without the key (the dock starts later) look again now and then.
+        if (WaitForMultipleObjects(3, ev, FALSE, keys[0] ? INFINITE : 15000) ==
+                WAIT_OBJECT_0 ||
+            WaitForSingleObject(g_macStop, 300) == WAIT_OBJECT_0) {
+            break;
+        }
+    }
+    for (HKEY k : keys) {
+        if (k) {
+            RegCloseKey(k);
+        }
+    }
+    CloseHandle(ev[1]);
+    CloseHandle(ev[2]);
+    return 0;
+}
+
+void MacStart() {
+    g_macStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_macThread = CreateThread(nullptr, 0, MacWatch,
+                               (LPVOID)(ULONG_PTR)MacLook(), 0, nullptr);
+}
+
+void MacStop() {
+    if (g_macThread) {
+        SetEvent(g_macStop);
+        WaitForSingleObject(g_macThread, INFINITE);
+        CloseHandle(g_macThread);
+        CloseHandle(g_macStop);
+        g_macThread = g_macStop = nullptr;
+    }
+}
+

@@ -369,6 +369,7 @@ Desktop Clock & Weather. What this mod adds:
 #include <set>
 #include <windhawk_utils.h>
 
+#include <aclapi.h>
 #include <sddl.h>
 
 #undef GetCurrentTime
@@ -647,8 +648,8 @@ int g_widgetStyle = 0;          // 0 default, 1 dark, 2 clear, 3 tinted.
 // macOS style from System Settings: 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
 int g_macStyle = 1;
 // Corners and the glass rim per style. Tahoe (the default) is Liquid Glass with a
-// clear menu bar; Golden Gate the same glass, more opaque; Sequoia a frosted Dock
-// with smaller corners under a solid menu bar; Leopard light, with a flat glossy shelf.
+// clear menu bar; Golden Gate the same glass with an even rim; Sequoia frosted, with
+// smaller corners under a tinted menu bar; Leopard white menus and a glass shelf in 3D.
 float StyleRound() {
     static const float k[] = {1.0f, 1.0f, 0.72f, 0.12f};
     return k[std::clamp(g_macStyle, 0, 3)];
@@ -669,12 +670,11 @@ struct GlassTone {
 };
 // One palette for the widgets, the panels, the bar and the dock, so that they
 // always match. over: on top of windows, where Clear would be hard to read.
-bool GlassLight(bool over) {
-    if (g_macStyle == 3 && g_widgetStyle != 1) {
-        return true;  // Leopard was always light.
+bool GlassLight(bool) {
+    if (g_widgetStyle == 1 || g_widgetStyle == 2) {
+        return false;  // Dark, and Clear: white on glass, as in Apple's Control Center.
     }
-    return g_widgetStyle == 1 ? false : g_widgetStyle == 2 && !over ? g_wallBright.load()
-                                                                    : g_widgetLight;
+    return g_macStyle == 3 || g_widgetLight;  // Leopard was always light.
 }
 GlassTone GlassPalette(bool light, bool over) {
     auto mix = [](uint32_t c, double k, int r, int g, int b, BYTE a) {
@@ -685,21 +685,71 @@ GlassTone GlassPalette(bool light, bool over) {
         // Tinted: a slate-blue glass, the desktop still showing through.
         return light ? GlassTone{190, 214, 228, 236} : GlassTone{176, 52, 82, 98};
     }
-    if (g_widgetStyle == 2 && !over) {
-        // Clear, as macOS 26 draws it: a frosted white film, the wallpaper showing through.
-        return light ? GlassTone{125, 255, 255, 255} : GlassTone{44, 255, 255, 255};
+    if (g_widgetStyle == 2) {
+        // Clear, as in macOS 26: hardly a film over the wallpaper. A bright one is dimmed
+        // a little, so that white stays readable. Panels have a blurred backdrop too.
+        return g_wallBright ? GlassTone{92, 24, 32, 40} : GlassTone{16, 255, 255, 255};
+    }
+    if (light && g_macStyle == 3) {
+        return GlassTone{246, 244, 244, 245};  // Leopard: nearly solid white.
+    }
+    if (light && over && g_macStyle != 3 && g_widgetStyle == 0) {
+        return GlassTone{(BYTE)(g_macStyle == 2 ? 168 : g_macStyle == 1 ? 132 : 150), 246, 247, 250};  // Over a blurred backdrop.
     }
     if (light) {
         return mix(g_wallHue, 0.10, 250, 250, 252, 226);  // White with a breath of the wallpaper.
     }
     if (g_macStyle == 0 && g_widgetStyle != 1) {
-        return GlassTone{232, 22, 22, 26};  // Golden Gate: the glass more opaque.
+        return GlassTone{(BYTE)(over ? 118 : 170), 28, 26, 32};  // Golden Gate: even, a little lighter.
     }
     if (g_macStyle == 2 && g_widgetStyle != 1) {
-        return GlassTone{200, 38, 38, 44};  // Sequoia: frosted grey.
+        return GlassTone{(BYTE)(over ? 172 : 214), 40, 40, 44};  // Sequoia: frosted grey.
     }
     // Dark: deep but still glass, so the rim and sheen keep it glossy rather than matte.
-    return g_widgetStyle == 1 ? GlassTone{200, 20, 20, 24} : GlassTone{175, 8, 8, 14};
+    return g_widgetStyle == 1 ? GlassTone{200, 20, 20, 24} : GlassTone{(BYTE)(over ? 72 : 128), 12, 18, 30};
+}
+
+// Panels over windows that show those windows blurred through the glass.
+bool UnderGlass() {
+    return g_widgetStyle == 2 || (g_widgetStyle == 0 && g_macStyle != 3);
+}
+
+// Windows' own pop-ups follow the same look. Some of them live in a sandboxed
+// process, which may read this one key: it holds the chosen look, nothing else.
+void ShareLook() {
+    static std::atomic<int> last{-1};
+    const int look = g_widgetStyle | g_macStyle << 4 | (g_wallBright ? 0x100 : 0);
+    if (last.exchange(look) == look) {
+        return;
+    }
+    HKEY key = nullptr;
+    DWORD made = 0;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\MacamMac\\Look", 0, nullptr, 0,
+                        KEY_ALL_ACCESS, nullptr, &key, &made) != ERROR_SUCCESS) {
+        return;
+    }
+    PACL had = nullptr, now = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    PSID apps = nullptr;
+    if (made == REG_CREATED_NEW_KEY && ConvertStringSidToSidW(L"S-1-15-2-1", &apps) &&
+        GetSecurityInfo(key, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr, nullptr, &had,
+                        nullptr, &sd) == ERROR_SUCCESS) {
+        EXPLICIT_ACCESSW e{};
+        e.grfAccessPermissions = KEY_READ;
+        e.grfAccessMode = GRANT_ACCESS;
+        e.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        e.Trustee.ptstrName = (LPWSTR)apps;
+        if (SetEntriesInAclW(1, &e, had, &now) == ERROR_SUCCESS) {
+            SetSecurityInfo(key, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr, nullptr, now,
+                            nullptr);
+        }
+    }
+    const DWORD v = (DWORD)look;
+    RegSetValueExW(key, L"look", 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
+    LocalFree(now);
+    LocalFree(sd);
+    LocalFree(apps);
+    RegCloseKey(key);
 }
 
 void LoadSettings() {
@@ -925,6 +975,7 @@ void LoadSettings() {
         int v = 0;
         g_widgetStyle = OwnSetting(L"iconStyle", &v) ? std::clamp(v, 0, 3) : 0;
         g_macStyle = OwnSetting(L"macStyle", &v) ? std::clamp(v, 0, 3) : 1;
+        ShareLook();
         if (g_macStyle == 3) {
             // Leopard (2007) had no desktop widgets, notch or search field on the desktop;
             // Spotlight lived in the menu bar only. Your own switches come back with the other styles.
@@ -1000,7 +1051,7 @@ bool GlassIsClear() {
 bool GlassIsLight() {
     // Clear glass follows Appearance, like the widgets.
     if (g_s.glassColor == 3) {
-        if (g_macStyle == 3 && g_widgetStyle != 1) {
+        if (g_macStyle == 3 && g_widgetStyle != 1 && g_widgetStyle != 2) {
             return true;  // Leopard's shelf is light glass.
         }
         return g_widgetStyle == 1 || g_widgetStyle == 2 ? GlassLight(false) : IsLightTheme();
@@ -1886,6 +1937,9 @@ struct DockCtx {
     Controls::Border dockGlass{nullptr}, dockSheen{nullptr};
     Controls::Border trayGlass{nullptr}, traySheen{nullptr};
     Controls::Canvas pills{nullptr};  // A glass button behind each icon.
+    Shapes::Polygon shelf{nullptr};   // Leopard's Dock, and the icons mirrored in it.
+    Controls::Canvas mirrors{nullptr};
+    double shelfSig = 0;
     Shapes::Rectangle separator{nullptr};
     // Trash at the end of the dock.
     Controls::Image trash{nullptr};
@@ -2093,8 +2147,8 @@ Media::Brush MakeGlassBrush(DockCtx* c) {
         const GlassTone p = GlassPalette(light, false);
         wu::Color c{0xFF, p.r, p.g, p.b};
         if (g_widgetStyle == 2) {
-            tint = light ? 0.30 : 0.16;
-            lum = light ? 0.30 : 0.10;
+            tint = p.a / 255.0;  // The film alone, over a light blur.
+            lum = 0.02;
         } else if (g_widgetStyle == 1 || g_widgetStyle == 3) {
             tint = p.a / 255.0 * 0.8;  // Dark and Tinted: see-through glass, not a flat panel.
             lum = 0.32;
@@ -2102,10 +2156,15 @@ Media::Brush MakeGlassBrush(DockCtx* c) {
             tint = p.a / 255.0 * 0.85;
             lum = 0.45;
         }
-        // Golden Gate's glass is more opaque; Sequoia's Dock is frosted, not clear.
-        if (g_widgetStyle != 2 && (g_macStyle == 0 || g_macStyle == 2)) {
-            tint = std::max(tint, g_macStyle == 0 ? 0.8 : 0.78);
-            lum = std::max(lum, 0.75);
+        // Golden Gate's glass is a little lighter; Sequoia's Dock is frosted, not clear.
+        if (g_widgetStyle == 0 && g_macStyle <= 1) {
+            // Clear: hardly a film, a touch lighter than what is behind it.
+            c = light ? wu::Color{0xFF, 0xFF, 0xFF, 0xFF} : wu::Color{0xFF, 0xA8, 0xAC, 0xB4};
+            tint = light ? 0.22 : g_macStyle == 1 ? 0.10 : 0.14;
+            lum = light ? 0.12 : 0.05;
+        } else if (g_widgetStyle == 0 && g_macStyle == 2) {
+            tint = light ? 0.42 : 0.46;
+            lum = light ? 0.55 : 0.40;
         }
         // The Liquid Glass slider (Clear to Tinted): past the default 20% it thickens every look.
         if (g_s.glassTint > 0.2) {
@@ -2147,7 +2206,16 @@ Media::Brush MakeRimBrush(DockCtx* c) {
     Media::LinearGradientBrush b;
     b.StartPoint({0, 0});
     b.EndPoint({0, 1});
-    if (GlassIsClear() && g_s.material != DockMaterial::Solid) {
+    if (g_macStyle == 2 && g_widgetStyle != 2) {
+        // Sequoia: one thin even line.
+        b.GradientStops().Append(Stop({(uint8_t)(light ? 0x48 : 0x30), 0xFF, 0xFF, 0xFF}, 0));
+        b.GradientStops().Append(Stop({(uint8_t)(light ? 0x48 : 0x30), 0xFF, 0xFF, 0xFF}, 1));
+    } else if (g_macStyle == 0 && g_widgetStyle != 2 && g_s.material != DockMaterial::Solid) {
+        // Golden Gate: as bright below as above.
+        b.GradientStops().Append(Stop({0x78, 0xFF, 0xFF, 0xFF}, 0));
+        b.GradientStops().Append(Stop({0x38, 0xFF, 0xFF, 0xFF}, 0.5));
+        b.GradientStops().Append(Stop({0x78, 0xFF, 0xFF, 0xFF}, 1));
+    } else if (GlassIsClear() && g_s.material != DockMaterial::Solid) {
         // Clear glass lives on its edges.
         b.GradientStops().Append(Stop({0xC8, 0xFF, 0xFF, 0xFF}, 0));
         b.GradientStops().Append(Stop({0x40, 0xFF, 0xFF, 0xFF}, 0.45));
@@ -2194,8 +2262,10 @@ Media::Brush MakeSheenBrush(DockCtx* c) {
     if (clear) {
         // Liquid Glass: light caught on the top edge, a clear middle and
         // a glow where the light refracts out at the bottom.
-        b.GradientStops().Append(Stop({0x3C, 0xFF, 0xFF, 0xFF}, 0));
-        b.GradientStops().Append(Stop({0x10, 0xFF, 0xFF, 0xFF}, 0.30));
+        // Clear is flat inside: only its edge shines.
+        const bool flat = g_widgetStyle == 2;
+        b.GradientStops().Append(Stop({(uint8_t)(flat ? 0x18 : 0x3C), 0xFF, 0xFF, 0xFF}, 0));
+        b.GradientStops().Append(Stop({(uint8_t)(flat ? 0x04 : 0x10), 0xFF, 0xFF, 0xFF}, 0.30));
         b.GradientStops().Append(Stop({0x00, 0xFF, 0xFF, 0xFF}, 0.50));
         b.GradientStops().Append(Stop({0x00, 0xFF, 0xFF, 0xFF}, 0.72));
         b.GradientStops().Append(
@@ -2218,10 +2288,99 @@ Media::Brush MakeSheenBrush(DockCtx* c) {
 
 Media::Brush MakeDotBrush(DockCtx* c) {
     if (g_macStyle == 3) {
-        return Media::SolidColorBrush(wu::Color{0xFF, 0x6C, 0xC8, 0xFF});  // Leopard's blue lights.
+        // Leopard's lights: white in the middle, blue around it.
+        Media::LinearGradientBrush b;
+        b.StartPoint({0, 0});
+        b.EndPoint({1, 0});
+        b.GradientStops().Append(Stop({0x00, 0x5C, 0xB8, 0xFF}, 0));
+        b.GradientStops().Append(Stop({0xE0, 0x7C, 0xD0, 0xFF}, 0.28));
+        b.GradientStops().Append(Stop({0xFF, 0xF4, 0xFC, 0xFF}, 0.5));
+        b.GradientStops().Append(Stop({0xE0, 0x7C, 0xD0, 0xFF}, 0.72));
+        b.GradientStops().Append(Stop({0x00, 0x5C, 0xB8, 0xFF}, 1));
+        return b;
     }
     return Media::SolidColorBrush(c->light ? wu::Color{0xFF, 0x3A, 0x3A, 0x3C}
                                            : wu::Color{0xFF, 0xE5, 0xE5, 0xEA});
+}
+
+Media::Brush MakeSeparatorBrush(DockCtx* c) {
+    if (g_macStyle != 3) {
+        return Media::SolidColorBrush(c->light ? wu::Color{0x38, 0x00, 0x00, 0x00}
+                                               : wu::Color{0x50, 0xFF, 0xFF, 0xFF});
+    }
+    // Leopard: a crossing of white dashes on the shelf, longer towards the front.
+    Media::LinearGradientBrush b;
+    b.StartPoint({0, 0});
+    b.EndPoint({0, 1});
+    for (auto [from, to] : {std::pair{0.0, 0.10}, {0.20, 0.32}, {0.44, 0.60}, {0.74, 0.94}}) {
+        b.GradientStops().Append(Stop({0x00, 0xFF, 0xFF, 0xFF}, from));
+        b.GradientStops().Append(Stop({0xD0, 0xFF, 0xFF, 0xFF}, from));
+        b.GradientStops().Append(Stop({0xD0, 0xFF, 0xFF, 0xFF}, to));
+        b.GradientStops().Append(Stop({0x00, 0xFF, 0xFF, 0xFF}, to));
+    }
+    return b;
+}
+
+void SetCanvasRect(FrameworkElement const& e, double l, double t, double w, double h);
+
+// Leopard's Dock: a glass shelf in perspective. The icons stand on it and are
+// reflected in it.
+Shapes::Polygon MakeShelf() {
+    Media::LinearGradientBrush b;
+    b.StartPoint({0, 0});
+    b.EndPoint({0, 1});
+    for (auto [a, v, at] : {std::tuple{0x60, 0xF0, 0.0}, {0x6C, 0xF0, 0.78}, {0x8C, 0xF6, 0.84},
+                            {0x8C, 0xF6, 0.90}, {0x50, 0xD0, 0.945}, {0xE4, 0xFF, 0.95},
+                            {0xE4, 0xFF, 1.0}}) {
+        b.GradientStops().Append(Stop({(uint8_t)a, (uint8_t)v, (uint8_t)v, (uint8_t)v}, at));
+    }
+    Shapes::Polygon p;
+    p.Fill(b);
+    p.IsHitTestVisible(false);
+    return p;
+}
+
+void PlaceShelf(DockCtx* c, double l, double r, double t, double b) {
+    if (!c->shelf) {
+        return;
+    }
+    const double lean = (b - t) * 0.62;
+    const double sig = l * 7 + r * 13 + t * 17 + b * 19;
+    if (std::fabs(sig - c->shelfSig) > 0.05) {
+        c->shelfSig = sig;
+        Media::PointCollection pts;
+        for (auto [x, y] : {std::pair{l + lean * 0.5, t}, {r - lean * 0.5, t},
+                            {r + lean * 0.5, b}, {l - lean * 0.5, b}}) {
+            pts.Append({(float)x, (float)y});
+        }
+        c->shelf.Points(pts);
+        Media::RectangleGeometry clip;
+        clip.Rect({(float)(l - lean), (float)t, (float)(r - l + 2 * lean), (float)(b - t - 2)});
+        c->mirrors.Clip(clip);
+    }
+}
+
+// The mirror image of an icon that stands with its foot at `foot`.
+void PlaceMirror(DockCtx* c, uint32_t i, Controls::Image const& icon, double center, double foot,
+                 double w, double h, double up) {
+    auto all = c->mirrors.Children();
+    if (i == all.Size()) {
+        Controls::Image m;
+        m.Stretch(Media::Stretch::Uniform);
+        m.IsHitTestVisible(false);
+        m.Opacity(0.34);
+        Media::ScaleTransform flip;
+        flip.ScaleY(-1);
+        m.RenderTransformOrigin({0.5f, 0.5f});
+        m.RenderTransform(flip);
+        all.Append(m);
+    }
+    auto m = all.GetAt(i).as<Controls::Image>();
+    if (m.Source() != icon.Source()) {
+        m.Source(icon.Source());
+    }
+    m.Visibility(Visibility::Visible);
+    SetCanvasRect(m, center - w / 2, foot + up, w, h);
 }
 
 void ApplyMaterials(DockCtx* c) {
@@ -2268,14 +2427,10 @@ void ApplyMaterials(DockCtx* c) {
             {(c->light || GlassIsClear() ? lite : dark)[i], 0x00, 0x00, 0x00}));
     }
     if (c->separator) {
-        c->separator.Fill(Media::SolidColorBrush(
-            c->light ? wu::Color{0x38, 0x00, 0x00, 0x00}
-                     : wu::Color{0x50, 0xFF, 0xFF, 0xFF}));
+        c->separator.Fill(MakeSeparatorBrush(c));
     }
     if (c->trashSep) {
-        c->trashSep.Fill(Media::SolidColorBrush(
-            c->light ? wu::Color{0x38, 0x00, 0x00, 0x00}
-                     : wu::Color{0x50, 0xFF, 0xFF, 0xFF}));
+        c->trashSep.Fill(MakeSeparatorBrush(c));
     }
     for (auto& [key, st] : c->items) {
         if (!g_s.dotIndicator) {
@@ -2644,7 +2799,8 @@ void StyleItem(DockCtx* c, ItemState& st, FrameworkElement const& item) {
             double d = g_s.dotSize;
             auto boxed = winrt::box_value(d);
             // Caps only: a hidden indicator (width 0) stays hidden.
-            SetSaved(c, ind, FrameworkElement::MaxWidthProperty(), boxed);
+            SetSaved(c, ind, FrameworkElement::MaxWidthProperty(),
+                     winrt::box_value(g_macStyle == 3 ? 16.0 : d));
             SetSaved(c, ind, FrameworkElement::MaxHeightProperty(), boxed);
             SetSaved(c, ind, FrameworkElement::HeightProperty(), boxed);
             if (auto rect = ind.try_as<Shapes::Rectangle>()) {
@@ -3778,6 +3934,10 @@ void Tick(DockCtx* c) {
         c->hovering = false;
         c->dockGlass.Visibility(Visibility::Collapsed);
         c->pills.Visibility(Visibility::Collapsed);
+        if (c->shelf) {
+            c->shelf.Visibility(Visibility::Collapsed);
+            c->mirrors.Visibility(Visibility::Collapsed);
+        }
         c->separator.Visibility(Visibility::Collapsed);
         if (c->trash) {
             c->trash.Visibility(Visibility::Collapsed);
@@ -4073,15 +4233,42 @@ void Tick(DockCtx* c) {
 
     const double dockH = c->dockB - c->dockT;
     const double radius =
-        g_s.cornerRadius > 0 ? g_s.cornerRadius : std::round(dockH * 0.36 * StyleRound());
-    c->dockGlass.Visibility(Visibility::Visible);
+        g_s.cornerRadius > 0 ? g_s.cornerRadius : std::round(dockH * (g_macStyle == 2 ? 0.29 : 0.36));
+    const bool shelf = c->shelf != nullptr;
+    c->dockGlass.Visibility(shelf ? Visibility::Collapsed : Visibility::Visible);
+    // Where the separators stand: on the shelf, or in the middle of the glass.
+    double sepW = 1, sepH = dockH * 0.56, sepT = c->dockT + (dockH - sepH) / 2;
+    if (shelf) {
+        const double h = iconH * b, top = iconBottom - h * 0.44, end = c->dockB + g_s.bottomMargin;
+        PlaceShelf(c, c->dockL, c->dockR, top, end);
+        c->shelf.Visibility(Visibility::Visible);
+        c->mirrors.Visibility(Visibility::Visible);
+        sepW = std::round(h * 0.13);
+        sepT = top + 3;
+        sepH = end - top - 7;
+        uint32_t n = 0;
+        for (auto* s : cluster) {
+            auto icon = s->icon.get();
+            auto pic = icon ? icon.try_as<Controls::Image>() : nullptr;
+            if (pic && !s->oddIcon) {
+                PlaceMirror(c, n++, pic, s->center + s->dx, iconBottom, s->iconW * b * s->scale,
+                            s->iconH * b * s->scale, s->bounceY);
+            }
+        }
+        if (trashOn) {
+            PlaceMirror(c, n++, c->trash, trashVis, iconBottom, I * b * trashMag, I * b * trashMag, 0);
+        }
+        for (; n < c->mirrors.Children().Size(); n++) {
+            c->mirrors.Children().GetAt(n).Visibility(Visibility::Collapsed);
+        }
+    }
     SetCanvasRect(c->dockGlass, c->dockL, c->dockT, c->dockR - c->dockL, dockH);
     // Soft shadow rings around the glass (it floats above the desktop).
     for (size_t i = 0; i < c->shadows.size(); i++) {
         double e = 1.0 + i * 2.0;
         double oy = 0.5 + i * 0.6;
         auto& sh = c->shadows[i];
-        sh.Visibility(Visibility::Visible);
+        sh.Visibility(shelf ? Visibility::Collapsed : Visibility::Visible);
         SetCanvasRect(sh, c->dockL - e, c->dockT - e + oy,
                       c->dockR - c->dockL + 2 * e, dockH + 2 * e);
         SetCorner(sh, radius + e);
@@ -4136,18 +4323,16 @@ void Tick(DockCtx* c) {
         double x2 = firstApp->center + firstApp->dx -
                     firstApp->iconW * b * firstApp->scale / 2;
         double sx = std::round((x1 + x2) / 2);
-        double sh = dockH * 0.56;
         c->separator.Visibility(Visibility::Visible);
-        SetCanvasRect(c->separator, sx, c->dockT + (dockH - sh) / 2, 1, sh);
+        SetCanvasRect(c->separator, sx - std::floor(sepW / 2), sepT, sepW, sepH);
     } else {
         c->separator.Visibility(Visibility::Collapsed);
     }
     if (trashOn && c->trashSep) {
         double x1 = last->center + last->dx - last->dragX + last->iconW * b * last->scale / 2;
         double x2 = trashVis - I * b * trashMag / 2;
-        double sh = dockH * 0.56;
         c->trashSep.Visibility(Visibility::Visible);
-        SetCanvasRect(c->trashSep, std::round((x1 + x2) / 2), c->dockT + (dockH - sh) / 2, 1, sh);
+        SetCanvasRect(c->trashSep, std::round((x1 + x2) / 2) - std::floor(sepW / 2), sepT, sepW, sepH);
     }
 
     // Tray capsule.
@@ -4322,6 +4507,8 @@ void DestroyCtx(DockCtx* c) {
     c->trayGlass = nullptr;
     c->traySheen = nullptr;
     c->pills = nullptr;
+    c->shelf = nullptr;
+    c->mirrors = nullptr;
     c->separator = nullptr;
     c->trash = nullptr;
     c->trashSep = nullptr;
@@ -4421,6 +4608,12 @@ bool SetupCtx(DockCtx* c, XamlRoot const& xamlRoot) {
     c->dockGlass = dockGlass;
     c->dockSheen = dockSheen;
     c->canvas.Children().Append(dockGlass);
+    if (g_macStyle == 3) {
+        c->shelf = MakeShelf();
+        c->mirrors = Controls::Canvas();
+        c->canvas.Children().Append(c->shelf);
+        c->canvas.Children().Append(c->mirrors);
+    }
 
     c->tray = winrt::make_weak(FindByClass(content, L"SystemTray.SystemTrayFrame"));
     if (auto tray = c->tray.get()) {
@@ -6502,6 +6695,12 @@ void WCircle(WPaint& w, float cx, float cy, float d, Gdiplus::Color c) {
     w.g->FillEllipse(&b, (cx - d / 2) * w.s, (cy - d / 2) * w.s, d * w.s, d * w.s);
 }
 
+// What this thread is drawing now: a light widget, something over windows.
+thread_local bool t_light = false, t_over = false;
+bool LightNow() {
+    return t_light;
+}
+
 // The dock's glass edge over a shape (pixels): sheen on the top edge, a glow
 // at the bottom, a bright outer rim and a faint inner edge. inner: the shape
 // one pixel in; without it the inner edge is the rim's inside half, clipped.
@@ -6521,9 +6720,50 @@ void WGlassEdgeAt(Gdiplus::Graphics& g, Gdiplus::GraphicsPath& body, Gdiplus::Gr
         br->SetInterpolationColors(cs.data(), at.data(), (INT)cs.size());
         return br;
     };
+    const float px = std::max(1.0f, s);  // 1 DIP, never under a pixel.
+    if (g_widgetStyle == 2) {
+        // Clear, as Apple draws it: flat inside, light gathering softly towards the
+        // edge, a thin dark line around it and a bright rim, strongest at the top.
+        const BYTE a = (BYTE)std::lround(255 * std::clamp(alpha, 0.0f, 1.0f));
+        Region old;
+        g.GetClip(&old);
+        g.SetClip(&body, CombineModeIntersect);
+        for (auto [wide, k] : {std::pair{16.0f, 0.035f}, {10.0f, 0.05f}, {5.0f, 0.08f}}) {
+            Pen glow(Color((BYTE)(a * k), 255, 255, 255), wide * px);
+            g.DrawPath(&glow, &body);
+        }
+        g.SetClip(&old);
+        Pen line(Color((BYTE)(a * 0.12f), 0, 0, 0), 2.6f * px);
+        g.DrawPath(&line, &body);
+        auto rb = vgrad(r, {{0xA0, 0}, {0x4C, 0.4f}, {0x4C, 0.6f}, {0x84, 1}});
+        Pen rim(rb.get(), 1.15f * px);
+        g.DrawPath(&rim, &body);
+        return;
+    }
+    if (g_macStyle != 1) {
+        // Golden Gate an even rim, Sequoia a thin light line inside a dark one,
+        // Leopard only the dark one.
+        const BYTE a = (BYTE)std::lround(255 * std::clamp(alpha, 0.0f, 1.0f));
+        if (g_macStyle == 0) {
+            auto even = vgrad(r, {{0xB0, 0}, {0x58, 0.3f}, {0x58, 0.7f}, {0xB0, 1}});
+            Pen rim(even.get(), px);
+            g.DrawPath(&rim, &body);
+            return;
+        }
+        Pen line(Color((BYTE)(a * (g_macStyle == 3 ? 0.36f : 0.30f)), 0, 0, 0), px * 1.2f);
+        g.DrawPath(&line, &body);
+        if (g_macStyle == 2) {
+            Region old;
+            g.GetClip(&old);
+            g.SetClip(&body, CombineModeIntersect);
+            Pen in(Color((BYTE)(a * (LightNow() ? 0.45f : 0.7f)), 255, 255, 255), px * 2);
+            g.DrawPath(&in, &body);
+            g.SetClip(&old);
+        }
+        return;
+    }
     auto sheen = vgrad(r, {{0x3C, 0}, {0x10, 0.30f}, {0, 0.50f}, {0, 0.72f}, {0x1C, 1}});
     g.FillPath(sheen.get(), &body);
-    const float px = std::max(1.0f, s);  // 1 DIP, never under a pixel.
     auto ib = vgrad(r, {{0x50, 0}, {0, 0.35f}, {0, 0.65f}, {0x38, 1}});
     if (inner) {
         Pen ip(ib.get(), px);
@@ -6581,11 +6821,6 @@ void WBar(WPaint& w, float x, float y, float wd, float ht, int pct, Gdiplus::Col
     }
 }
 
-// What this thread is drawing now: a light widget, something over windows.
-thread_local bool t_light = false, t_over = false;
-bool LightNow() {
-    return t_light;
-}
 struct WInk {
     Gdiplus::Color dark, light;
     operator Gdiplus::Color() const { return LightNow() ? light : dark; }
@@ -6597,6 +6832,21 @@ const Gdiplus::Color kWRed(255, 255, 69, 58);
 const Gdiplus::Color kWBlue(255, 10, 132, 255);
 const BYTE kGlassA = 175;  // Shared glass opacity.
 const WInk kWInk{{230, 28, 28, 34}, {245, 255, 255, 255}};
+// Control Center is one panel with cards in it, as before macOS 26.
+bool OneCc() {
+    return g_macStyle >= 2;
+}
+// A button that is on: a white circle, or a blue one in the older look.
+Gdiplus::Color WOnFill() {
+    return OneCc() ? Gdiplus::Color(255, 0, 122, 255) : Gdiplus::Color(kWWhite);
+}
+// What is drawn on it: with Clear blue.
+Gdiplus::Color WOnInk() {
+    if (OneCc()) {
+        return Gdiplus::Color(255, 255, 255, 255);
+    }
+    return g_widgetStyle == 2 ? Gdiplus::Color(255, 26, 118, 226) : Gdiplus::Color(kWInk);
+}
 
 // Everything drawn while one of these lives follows Appearance.
 struct WidgetTheme {
@@ -6616,6 +6866,10 @@ Gdiplus::Color WTint(BYTE a) {
     return LightNow() ? Gdiplus::Color(a, 20, 20, 26) : Gdiplus::Color(a, 255, 255, 255);
 }
 
+// Where the last panel over windows is glass (0..1 per pixel): with Clear, what is
+// behind it shows through there, blurred.
+thread_local std::vector<float> t_glass;
+
 // Canvas with dark glass tiles (soft shadows, translucent fill, top sheen,
 // hairline rim). tiles are in DIPs relative to the canvas.
 std::unique_ptr<Gdiplus::Bitmap> WGlassCanvas(int w, int h, float s,
@@ -6634,6 +6888,14 @@ std::unique_ptr<Gdiplus::Bitmap> WGlassCanvas(int w, int h, float s,
         }
         sh = ClockMask(sp, w, h);
         ClockBlur(sh, w, h, std::max(1, (int)std::lround(5 * s)));
+    }
+    t_glass.clear();
+    if (UnderGlass() && widget && t_over) {
+        GraphicsPath gp;
+        for (auto t : tiles) {
+            WRounded(gp, RectF(t.X * s, t.Y * s, t.Width * s, t.Height * s), rad(t));
+        }
+        t_glass = ClockMask(gp, w, h);
     }
     auto bmp = std::make_unique<Bitmap>(w, h, PixelFormat32bppPARGB);
     Rect all(0, 0, w, h);
@@ -6658,7 +6920,14 @@ std::unique_ptr<Gdiplus::Bitmap> WGlassCanvas(int w, int h, float s,
         g.SetCompositingMode(CompositingModeSourceCopy);
         // The dock's clear glass: smoky tint, sheen on the top edge and a glow
         // at the bottom, a bright outer rim and a faint inner edge.
-        const GlassTone tone = widget ? GlassPalette(LightNow(), t_over) : GlassTone{kGlassA, 8, 8, 14};
+        GlassTone tone = widget ? GlassPalette(LightNow(), t_over) : GlassTone{kGlassA, 8, 8, 14};
+        if (g_widgetStyle == 2 && widget && t_over) {
+            tone = {16, 255, 255, 255};  // Its backdrop is dimmed instead.
+        } else if (fillA == 205 && g_macStyle == 3) {
+            tone = {150, 40, 40, 40};  // Leopard's app switcher: grey, whatever the theme.
+        } else if (fillA == 205 && !UnderGlass()) {
+            tone.a = std::max(tone.a, fillA);  // The app switcher: denser.
+        }
         SolidBrush fill(Color(tone.a, tone.r, tone.g, tone.b));
         g.FillPath(&fill, &body);
         g.SetCompositingMode(CompositingModeSourceOver);
@@ -7364,23 +7633,50 @@ bool TimerRunning();
 // The glass modules, in the order of the reference. The grid is 4 columns.
 enum { kCtWifi, kCtMedia, kCtBt, kCtDrop, kCtFocus, kCtStage, kCtMirror, kCtDisplay, kCtSound,
        kCtRound, kCtEdit = kCtRound + 4, kCtCount };
+// The row of round buttons, when none is chosen.
+float CcEmpty() {
+    return CcButtons() ? 0 : kCcU + kCcGap;
+}
+
 std::vector<Gdiplus::RectF> CcTiles(float zoom = kCcZoom) {
     const float u = kCcU, g = kCcGap, P = kShadowPad / kCcZoom;
     auto cell = [&](int col, int row, int cols, int rows) {
         return Gdiplus::RectF(P + col * (u + g), P + row * (u + g),
                               cols * u + (cols - 1) * g, rows * u + (rows - 1) * g);
     };
-    std::vector<Gdiplus::RectF> t = {
+    std::vector<Gdiplus::RectF> t;
+    if (OneCc()) {
+        // Wi-Fi, Bluetooth and AirDrop are rows of one card at the top left.
+        const Gdiplus::RectF net = cell(0, 0, 2, 2);
+        const float row = (net.Height - 6) / 3;
+        auto line = [&](int i) { return Gdiplus::RectF(net.X, net.Y + 3 + i * row, net.Width, row); };
+        t = {line(0), cell(0, 4, 4, 1), line(1), line(2), cell(2, 0, 2, 1), cell(2, 1, 1, 1),
+             cell(3, 1, 1, 1), cell(0, 2, 4, 1), cell(0, 3, 4, 1), cell(0, 5, 1, 1),
+             cell(1, 5, 1, 1), cell(2, 5, 1, 1), cell(3, 5, 1, 1)};
+    } else t = {
         cell(0, 0, 2, 1), cell(2, 0, 2, 2), cell(0, 1, 1, 1), cell(1, 1, 1, 1),
         cell(0, 2, 2, 1), cell(2, 2, 1, 1), cell(3, 2, 1, 1), cell(0, 3, 4, 1),
         cell(0, 4, 4, 1), cell(0, 5, 1, 1), cell(1, 5, 1, 1), cell(2, 5, 1, 1),
         cell(3, 5, 1, 1),
     };
-    t.emplace_back(P + (kCcW - 80) / 2, P + kCcH - kCcEditH, 80.0f, kCcEditH);
+    t.emplace_back(P + (kCcW - 80) / 2, P + kCcH - kCcEditH - CcEmpty(), 80.0f, kCcEditH);
     for (auto& r : t) {
         r = {r.X * zoom, r.Y * zoom, r.Width * zoom, r.Height * zoom};
     }
     return t;
+}
+
+// Its glass: every module its own, or one panel around them all.
+std::vector<Gdiplus::RectF> CcGlass(float zoom = kCcZoom) {
+    std::vector<Gdiplus::RectF> t = CcTiles(zoom);
+    if (!OneCc()) {
+        return t;
+    }
+    const float P = kShadowPad / kCcZoom * zoom, m = 9 * zoom;
+    return {Gdiplus::RectF(P - m, P - m, kCcW * zoom + 2 * m, (kCcH - CcEmpty()) * zoom + 2 * m)};
+}
+float CcRadius() {
+    return OneCc() ? 13 / StyleRound() : kCcU * kCcZoom / 2;
 }
 
 // Right: Control Center, laid out like the macOS 26 one. The menu bar button
@@ -7399,10 +7695,33 @@ bool RenderControlCenter(LiveStatus const& lv, CcMedia const& media, float s,
     std::vector<RectF> glass = t;
     const int used = std::popcount((unsigned)CcButtons());
     glass.erase(glass.begin() + kCtRound + std::min(used, 4), glass.begin() + kCtEdit);
-    const Color off = WTint(52);
-        auto bmp = WGlassCanvas(W, H, s, glass, u / 2, fillA, u * 0.4f, true);
+    const bool one = OneCc();
+    const Color off = WTint(one ? 40 : 52);
+    auto bmp = one ? WGlassCanvas(W, H, s, CcGlass(1), 15 / StyleRound(), fillA, 0, true)
+                   : WGlassCanvas(W, H, s, glass, u / 2, fillA, u * 0.4f, true);
     Graphics g(bmp.get());
     WPaint w = WBegin(&g, s);
+    if (one) {
+        // The cards: the three network rows share one.
+        RectF net = t[kCtWifi];
+        net.Y -= 3;
+        net.Height = 2 * u + kCcGap;
+        std::vector<RectF> cards = {net};
+        for (size_t i = 0; i < glass.size(); i++) {
+            if (i != kCtWifi && i != kCtBt && i != kCtDrop) {
+                cards.push_back(glass[i]);
+            }
+        }
+        for (RectF const& r : cards) {
+            const float rr = std::min(r.Height / 2, g_macStyle == 3 ? 5.0f : 10.0f);
+            WFill(w, r.X, r.Y, r.Width, r.Height, rr,
+                  LightNow() ? Color(120, 255, 255, 255) : Color(26, 255, 255, 255));
+            GraphicsPath edge;
+            WRounded(edge, RectF(r.X * s, r.Y * s, r.Width * s, r.Height * s), rr * s);
+            Pen line(LightNow() ? Color(26, 0, 0, 0) : Color(22, 255, 255, 255), std::max(1.0f, s * 0.7f));
+            g.DrawPath(&line, &edge);
+        }
+    }
     if (auto semi = ClockFamily({L"Segoe UI Variable Text Semibold", L"Segoe UI Semibold"})) {
         w.display = std::move(semi);  // The titles are lighter than bold.
     }
@@ -7419,35 +7738,80 @@ bool RenderControlCenter(LiveStatus const& lv, CcMedia const& media, float s,
     };
     auto mid = [&](int i) { return PointF(t[i].X + t[i].Width / 2, t[i].Y + t[i].Height / 2); };
 
-    {   // Wi-Fi: the round button switches it, the name opens its menu.
+    // One network row of the older look: a round button, the name and the state.
+    auto net = [&](int i, int act, bool on, PCWSTR name, PCWSTR sub, int more) {
+        const RectF r = t[i];
+        const float cx = r.X + 20, cy = r.Y + r.Height / 2;
+        add(RectF(cx - 13, cy - 13, 26, 26), act, 1);
+        if (more) {
+            add(RectF(cx + 16, r.Y + 2, r.Width - 40, r.Height - 4), more, 0, 8);
+        }
+        WCircle(w, cx, cy, 26, on ? WOnFill() : off);
+        title(name, r.X + 39, sub ? cy - 5.5f : cy, r.Width - 44);
+        if (sub) {
+            WText(w, sub, r.X + 39, cy, r.Width - 44, 13, 8.5f, FontStyleRegular, kWDim);
+        }
+        return PointF(cx, cy);
+    };
+    if (one) {
+        const bool bt = lv.bt == 1, drop = NearbyMode() != 0;
+        const Color ink = kWWhite;
+        PCWSTR onText = Tr(L"On", L"Nyala"), offText = Tr(L"Off", L"Mati");
+        PointF p = net(kCtWifi, kActWifi, lv.wifi == 1, L"Wi-Fi",
+                       lv.wifi == 0 ? offText
+                       : !lv.wifiConnected ? Tr(L"Not connected", L"Tidak terhubung")
+                       : lv.ssid.empty() ? Tr(L"Connected", L"Terhubung") : lv.ssid.c_str(),
+                       kActWifiMenu);
+        WWifiBold(w, p.X, p.Y, lv.wifiConnected ? WifiLevel(lv.wifiSignal) : 0,
+                  lv.wifi == 1 ? WOnInk() : ink);
+        p = net(kCtBt, kActBluetooth, bt, L"Bluetooth", bt ? onText : offText, 0);
+        WBluetooth(w, p.X, p.Y, bt ? WOnInk() : ink);
+        p = net(kCtDrop, kActAirDrop, drop, L"AirDrop", drop ? onText : offText, 0);
+        WRings(w, p.X, p.Y, 8, false, drop ? WOnInk() : ink);
+    } else {   // Wi-Fi: the round button switches it, the name opens its menu.
         const RectF r = t[kCtWifi];
         const float cx = r.X + 25, cy = r.Y + u / 2;
         add(RectF(cx - 14.5f, cy - 14.5f, 29, 29), kActWifi, 1);
         add(RectF(cx + 16, r.Y + 5, r.Width - 49, u - 10), kActWifiMenu, 0, 12);
         WCircle(w, cx, cy, 29, lv.wifi == 1 ? kWWhite : off);
         WWifiBold(w, cx, cy, lv.wifiConnected ? WifiLevel(lv.wifiSignal) : 0,
-                  lv.wifi == 1 ? kWInk : kWWhite);
+                  lv.wifi == 1 ? WOnInk() : Color(kWWhite));
         title(L"Wi-Fi", r.X + 43, r.Y + 18.5f, r.Width - 50);
         PCWSTR sub = lv.wifi == 0 ? Tr(L"Off", L"Mati")
                      : !lv.wifiConnected ? Tr(L"Not connected", L"Tidak terhubung")
                      : lv.ssid.empty() ? Tr(L"Connected", L"Terhubung") : lv.ssid.c_str();
         WText(w, sub, r.X + 43, r.Y + 24, r.Width - 51, 15, 9, FontStyleRegular, kWDim);
     }
-    {   // Bluetooth and AirDrop: the whole button turns white.
+    if (!one) {   // Bluetooth and AirDrop: the whole button turns white.
         const bool bt = lv.bt == 1, drop = (NearbyMode() != 0);
         const PointF a = mid(kCtBt), b = mid(kCtDrop);
         add(t[kCtBt], kActBluetooth, 1);
         if (bt) {
             WCircle(w, a.X, a.Y, u, kWWhite);
         }
-        WBluetooth(w, a.X, a.Y, bt ? kWInk : kWWhite);
+        WBluetooth(w, a.X, a.Y, bt ? WOnInk() : Color(kWWhite));
         add(t[kCtDrop], kActAirDrop, 1);
         if (drop) {
             WCircle(w, b.X, b.Y, u, kWWhite);
         }
-        WRings(w, b.X, b.Y, 11, false, drop ? kWInk : kWWhite);
+        WRings(w, b.X, b.Y, 11, false, drop ? WOnInk() : Color(kWWhite));
     }
-    {   // Now Playing.
+    if (one) {   // Now Playing: one row under the sliders.
+        const RectF r = t[kCtMedia];
+        const float cy = r.Y + r.Height / 2, tw = r.Width - 56 - 88;
+        WCover(w, media.art.get(), r.X + 9, cy - 17, 34);
+        PCWSTR name = !media.has ? Tr(L"Not Playing", L"Tidak Diputar")
+                      : media.title.empty() ? Tr(L"Unknown", L"Tanpa judul") : media.title.c_str();
+        title(name, r.X + 52, media.has ? cy - 6.5f : cy, tw);
+        if (media.has) {
+            WText(w, media.artist.c_str(), r.X + 52, cy, tw, 14, 9, FontStyleRegular, kWDim);
+        }
+        for (int i = 0; i < 3; i++) {
+            const float cx = r.X + r.Width - 76 + i * 29;
+            add(RectF(cx - 13, cy - 13, 26, 26), kActMediaPrev + i, 1);
+            WMediaButton(w, cx, cy, i, media.playing, media.has ? kWWhite : kWDim);
+        }
+    } else {   // Now Playing.
         const RectF r = t[kCtMedia];
         WCover(w, media.art.get(), r.X + 11, r.Y + 11, 34);
         const float tw = r.Width - 20;
@@ -7467,8 +7831,8 @@ bool RenderControlCenter(LiveStatus const& lv, CcMedia const& media, float s,
     {   // Focus, Stage Manager and Screen Mirroring.
         const RectF r = t[kCtFocus];
         add(r, kActFocus, 0, u / 2);
-        WCircle(w, r.X + 25, r.Y + u / 2, 29, g_focusOn ? kWWhite : off);
-        WMoon(w, r.X + 25, r.Y + u / 2, 7.2f, g_focusOn ? kWInk : kWWhite);
+        WCircle(w, r.X + 25, r.Y + u / 2, 29, g_focusOn ? WOnFill() : off);
+        WMoon(w, r.X + 25, r.Y + u / 2, 7.2f, g_focusOn ? (one ? WOnInk() : Color(kWInk)) : Color(kWWhite));
         title(Tr(L"Focus", L"Fokus"), r.X + 43, r.Y + u / 2, r.Width - 50);
         const PointF a = mid(kCtStage), b = mid(kCtMirror);
         add(t[kCtStage], kActStage, 1);
@@ -7478,6 +7842,24 @@ bool RenderControlCenter(LiveStatus const& lv, CcMedia const& media, float s,
     }
     auto slider = [&](RectF r, PCWSTR name, int act, int pct, float right) {
         title(name, r.X + 12, r.Y + 15, r.Width - 24);
+        if (one) {
+            // A thick pill, the sign on its white part.
+            const float x = r.X + 11, cy = r.Y + 33, ht = 19,
+                        wd = r.Width - 22 - (right > 40 ? 27 : 0);
+            const float full = ht + (wd - ht) * std::clamp(pct, 0, 100) / 100.0f;
+            add(RectF(x, cy - 11, wd, 22), act, 2);
+            hot->back().track = RectF(x + ht / 2, cy - ht / 2, wd - ht, ht);
+            WFill(w, x, cy - ht / 2, wd, ht, ht / 2, off);
+            WFill(w, x, cy - ht / 2, full, ht, ht / 2, Color(255, 255, 255, 255));
+            GraphicsPath edge;
+            WRounded(edge, RectF(x * s, (cy - ht / 2) * s, wd * s, ht * s), ht / 2 * s);
+            Pen line(Color(34, 0, 0, 0), std::max(1.0f, s * 0.7f));
+            g.DrawPath(&line, &edge);
+            WCircle(w, x + full - ht / 2, cy, ht, Color(255, 255, 255, 255));
+            Pen knob(Color(50, 0, 0, 0), std::max(1.0f, s * 0.7f));
+            g.DrawEllipse(&knob, (x + full - ht) * s, (cy - ht / 2) * s, ht * s, ht * s);
+            return cy;
+        }
         const float x = r.X + 29, cy = r.Y + 33, wd = r.Width - 29 - right, ht = 6.5f;
         add(RectF(x - 6, cy - 11, wd + 12, 22), act, 2);
         hot->back().track = RectF(x, cy - ht / 2, wd, ht);
@@ -7489,14 +7871,22 @@ bool RenderControlCenter(LiveStatus const& lv, CcMedia const& media, float s,
     {
         const RectF r = t[kCtDisplay];
         const float cy = slider(r, Tr(L"Display", L"Layar"), kActBrightness, lv.brightness, 29);
-        WSun(w, r.X + 17, cy, false);
-        WSun(w, r.X + r.Width - 17, cy, true);
+        if (one) {
+            WGlyph(w, 0xE706, r.X + 21, cy, 11, Color(255, 128, 128, 132));
+        } else {
+            WSun(w, r.X + 17, cy, false);
+            WSun(w, r.X + r.Width - 17, cy, true);
+        }
     }
     {
         const RectF r = t[kCtSound];
         const float cy = slider(r, Tr(L"Sound", L"Suara"), kActVolume, lv.muted ? 0 : lv.volume, 57);
-        WSpeaker(w, r.X + 17.5f, cy, 0);
-        WSpeaker(w, r.X + r.Width - 46, cy, 2);
+        if (one) {
+            WGlyph(w, 0xE767, r.X + 21, cy, 11, Color(255, 128, 128, 132));
+        } else {
+            WSpeaker(w, r.X + 17.5f, cy, 0);
+            WSpeaker(w, r.X + r.Width - 46, cy, 2);
+        }
         const float cx = r.X + r.Width - 21;
         add(RectF(cx - 10, cy - 10, 20, 20), kActOutput, 1);
         WCircle(w, cx, cy, 20, off);
@@ -7513,9 +7903,9 @@ bool RenderControlCenter(LiveStatus const& lv, CcMedia const& media, float s,
             const bool on = (kCcButtonActs[i] == kActTimer && TimerRunning()) ||
                             (kCcButtonActs[i] == kActMicMute && lv.micMuted);
             if (on) {
-                WCircle(w, c.X, c.Y, u, kWWhite);
+                WCircle(w, c.X, c.Y, one ? 40 : u, WOnFill());
             }
-            DrawCcButton(w, i, c.X, c.Y, on ? kWInk : kWWhite);
+            DrawCcButton(w, i, c.X, c.Y, on ? (one ? WOnInk() : Color(kWInk)) : Color(kWWhite));
         }
     }
     {
@@ -7738,7 +8128,9 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
     // Over an app like the panels; on the bare desktop as the wallpaper needs.
     const bool app = g_s.menuOnTop && !g_menuOnDesktop;
     WidgetTheme wt(app, app || g_macStyle == 3 ? GlassLight(true) : g_wallTopBright.load());
-    const float hDip = 26;
+    static const float kHigh[] = {30, 30, 24, 22};
+    const bool leo = g_macStyle == 3;
+    const float hDip = kHigh[std::clamp(g_macStyle, 0, 3)];
     const int W = monW, H = (int)std::ceil(hDip * s);
     auto bmp = std::make_unique<Bitmap>(W, H, PixelFormat32bppPARGB);
     Graphics g(bmp.get());
@@ -7749,23 +8141,34 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
     // With an app in use the bar gets a dark glass backing, so the strip above
     // the app's window never looks like a gap. On the desktop it stays clear.
     // Sequoia and Leopard keep a solid bar on the desktop too; Tahoe and Golden Gate are clear.
-    if (!app && (g_macStyle == 2 || g_macStyle == 3)) {
-        if (g_macStyle == 3) {  // Leopard: a light grey gradient bar.
-            LinearGradientBrush back(PointF(0, 0), PointF(0, (REAL)H), Color(245, 246, 246, 246),
-                                     Color(245, 214, 214, 214));
+    if (leo || (!app && g_macStyle == 2)) {
+        if (leo) {  // Leopard: a grey gradient, over apps as well.
+            LinearGradientBrush back(
+                PointF(0, -1), PointF(0, (REAL)H),
+                LightNow() ? Color(250, 246, 246, 246) : Color(235, 66, 66, 70),
+                LightNow() ? Color(250, 205, 205, 205) : Color(235, 34, 34, 37));
             g.FillRectangle(&back, 0, 0, W, H);
         } else {
-            SolidBrush back(LightNow() ? Color(190, 236, 236, 240) : Color(175, 30, 30, 36));
+            // Sequoia: a deep tone of the wallpaper.
+            const uint32_t hue = g_wallHue;
+            auto tone = [&](int shift) { return (BYTE)(18 + (hue >> shift & 255) * 0.21f); };
+            SolidBrush back(LightNow() ? Color(190, 236, 236, 240)
+                                       : Color(205, tone(16), tone(8), tone(0)));
             g.FillRectangle(&back, 0, 0, W, H);
         }
-        SolidBrush line(LightNow() ? Color(55, 0, 0, 0) : Color(40, 255, 255, 255));
-        g.FillRectangle(&line, 0.0f, (float)H - std::max(1.0f, s * 0.6f), (float)W, std::max(1.0f, s * 0.6f));
+        if (leo) {
+            SolidBrush line(Color(150, 0, 0, 0));
+            g.FillRectangle(&line, 0.0f, (float)H - std::max(1.0f, s * 0.6f), (float)W,
+                            std::max(1.0f, s * 0.6f));
+        }
     }
-    if (app) {
+    if (app && !leo) {
         const GlassTone c = GlassPalette(LightNow(), true);
         SolidBrush back(LightNow() || g_widgetStyle == 3 || g_widgetStyle == 1
                             ? Color(236, c.r, c.g, c.b)
-                            : Color(222, 16, 17, 21));
+                            // Clear: the wallpaper shows in the strip above the app too.
+                            : g_widgetStyle == 2 ? Color(g_wallTopBright ? 130 : 70, 16, 20, 24)
+                                                 : Color(222, 16, 17, 21));
         g.FillRectangle(&back, 0, 0, W, H);
         SolidBrush line(LightNow() ? Color(40, 0, 0, 0) : Color(40, 255, 255, 255));
         g.FillRectangle(&line, 0.0f, (float)H - std::max(1.0f, s * 0.6f), (float)W,
@@ -7773,17 +8176,28 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
     }
     // Clickable spots get an invisible fill (alpha 1) so the window takes
     // clicks there; everywhere else clicks reach the desktop.
+    const bool ink = LightNow();
+    // A capsule in Tahoe and Golden Gate, a rounded box in Sequoia.
+    const float round = g_macStyle == 2 ? 4 / StyleRound() : hDip / 2;
     auto addHot = [&](float hx, float hw, int act) {
         WHot h;
         h.r = RectF(hx, 0, hw, hDip);
         h.action = act;
-        h.radius = 7;
+        h.radius = round;
         hot->push_back(h);
         WFill(w, hx, 0, hw, hDip, 0, Color(1, 0, 0, 0));
+        t_light = ink;
+        if (leo && hover == (int)hot->size() - 1) {
+            // Leopard: white on a full blue block.
+            LinearGradientBrush blue(PointF(0, -1), PointF(0, (REAL)H), Color(255, 82, 126, 246),
+                                     Color(255, 26, 66, 236));
+            g.FillRectangle(&blue, hx * s, 0.0f, hw * s, (REAL)H);
+            t_light = false;
+        }
     };
     // Apple mark at the far left (opens the power menu, like the Apple menu).
     {
-        const float ax = 14, aw = 12.5f, ah = aw * 1.1f, ay = cy - ah / 2 - 0.6f;
+        const float ax = 14, aw = 14.5f, ah = aw * 1.1f, ay = cy - ah / 2 - 0.6f;
         auto P = [&](float u, float v) {
             return PointF((ax + u * aw) * s, (ay + v * aw) * s);
         };
@@ -7801,6 +8215,13 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
         leaf.AddBezier(P(0.50f, 0.20f), P(0.50f, 0.09f), P(0.58f, 0.01f), P(0.71f, -0.01f));
         leaf.AddBezier(P(0.71f, -0.01f), P(0.72f, 0.11f), P(0.63f, 0.20f), P(0.50f, 0.20f));
         leaf.CloseFigure();
+        t_light = ink;
+        if (leo && hover == 0) {
+            LinearGradientBrush blue(PointF(0, -1), PointF(0, (REAL)H), Color(255, 82, 126, 246),
+                                     Color(255, 26, 66, 236));
+            g.FillRectangle(&blue, 0.0f, 0.0f, (ax + aw + 7) * s, (REAL)H);
+            t_light = false;
+        }
         SolidBrush white(kWWhite);
         if (g_s.appleLogo) {
             g.FillPath(&white, &body);
@@ -7816,21 +8237,21 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
         WHot h;
         h.r = RectF(0, 0, ax + aw + 7, hDip);
         h.action = g_s.menuMenus ? kActMenuApple : kActPowerMenu;
-        h.radius = 7;
+        h.radius = round;
         hot->push_back(h);
         WFill(w, 0, 0, ax + aw + 7, hDip, 0, Color(1, 0, 0, 0));
     }
     // The app in use (or the chosen title) in bold, then the menus.
-    float mx = 40;
+    float mx = 46;
     {
         std::wstring title = g_s.menuText.empty() ? g_menuApp : g_s.menuText;
-        Font f(w.text.get(), 10.5f * s, FontStyleBold, UnitPixel);
+        Font f(w.text.get(), 13 * s, FontStyleBold, UnitPixel);
         RectF bb;
         g.MeasureString(title.c_str(), -1, &f, PointF(0, 0), &bb);
         const float tw = std::min(bb.Width / s, 300.0f);
         addHot(mx - 7, tw + 14, g_s.menuMenus ? kActMenuApp : kActStart);
-        WText(w, title.c_str(), mx, 0, tw + 4, hDip, 10.5f, FontStyleBold, kWWhite);
-        mx += tw + 17;
+        WText(w, title.c_str(), mx, 0, tw + 4, hDip, 13, FontStyleBold, kWWhite);
+        mx += tw + 19;
     }
     if (g_s.menuMenus) {
         struct {
@@ -7842,7 +8263,7 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
             {L"View", kActMenuView, false},     {L"Go", kActMenuGo, true},
             {L"Window", kActMenuWindow, false}, {L"Help", kActMenuHelp, false},
         };
-        Font f(w.text.get(), 10.5f * s, FontStyleRegular, UnitPixel);
+        Font f(w.text.get(), 13 * s, FontStyleRegular, UnitPixel);
         for (auto const& m : menus) {
             const bool own = !g_menuOnDesktop && g_menuTarget &&
                              GetPropW(g_menuTarget, L"MacamMacApp");
@@ -7855,8 +8276,8 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
             g.MeasureString(m.name, -1, &f, PointF(0, 0), &bb);
             const float tw = bb.Width / s;
             addHot(mx - 7, tw + 14, m.act);
-            WText(w, m.name, mx, 0, tw + 4, hDip, 10.5f, FontStyleRegular, kWWhite);
-            mx += tw + 17;
+            WText(w, m.name, mx, 0, tw + 4, hDip, 13, FontStyleRegular, kWWhite);
+            mx += tw + 19;
         }
     }
 
@@ -7869,43 +8290,56 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
                          ARRAYSIZE(time))) {
         swprintf_s(time, L"%02u:%02u", now.wHour, now.wMinute);
     }
+    if (leo) {
+        date[std::min<size_t>(3, wcslen(date))] = 0;  // Leopard: the day of the week only.
+    }
     std::wstring dt = std::wstring(date) + L"  " + time;
     float rx = wDip - 14;
+    if (leo) {  // Its magnifier stands at the very end.
+        addHot(rx - 14, 28, kActSearch);
+        WGlyph(w, 0xE721, rx, cy, 14, kWWhite);
+        rx -= 26;
+    }
     {
-        Font f(w.text.get(), 10.5f * s, FontStyleRegular, UnitPixel);
+        Font f(w.text.get(), 13 * s, FontStyleRegular, UnitPixel);
         RectF bb;
         g.MeasureString(dt.c_str(), -1, &f, PointF(0, 0), &bb);
         float tw = bb.Width / s;
         addHot(rx - tw - 8, tw + 14, kActNotif);
-        WText(w, dt.c_str(), rx - tw - 4, 0, tw + 8, hDip, 10.5f, FontStyleRegular, kWWhite, 2);
+        WText(w, dt.c_str(), rx - tw - 4, 0, tw + 8, hDip, 13, FontStyleRegular, kWWhite, 2);
         rx -= tw + 22;
     }
     auto icon = [&](int act) {
-        addHot(rx - 13.5f, 27, act);
+        addHot(rx - 16, 32, act);
         float cx = rx;
-        rx -= 27;
+        rx -= 32;
         return cx;
     };
-    DrawControlCenterIcon(w, icon(kActQuick), cy, kWWhite);
-    WGlyph(w, 0xE721, icon(kActSearch), cy, 11.5f, kWWhite);
+    {
+        const float cx = icon(kActQuick);
+        DrawControlCenterIcon(w, cx, cy, kWWhite);
+    }
+    if (!leo) {
+        WGlyph(w, 0xE721, icon(kActSearch), cy, 14, kWWhite);
+    }
     if (!lv.lang.empty()) {
-        const float cx = icon(kActLang), bw = 17, bh = 12.5f;
+        const float cx = icon(kActLang), bw = 20, bh = 14.5f;
         WFill(w, cx - bw / 2, cy - bh / 2, bw, bh, 3, kWWhite);
-        WText(w, lv.lang.substr(0, 2).c_str(), cx - bw / 2, cy - bh / 2, bw, bh, 8.5f,
+        WText(w, lv.lang.substr(0, 2).c_str(), cx - bw / 2, cy - bh / 2, bw, bh, 10,
               FontStyleBold, kWInk, 1);
     }
     {
         float cx = icon(kActWifiMenu);
         // The strength of the current network is always visible, like in macOS.
         if (lv.wifiConnected) {
-            WWifi(w, cx, cy, 11.5f, lv.wifiSignal, kWWhite);
+            WWifi(w, cx, cy, 14, lv.wifiSignal, kWWhite);
         } else {
-            WGlyph(w, 0xE701, cx, cy, 11.5f, kWFaint);
+            WGlyph(w, 0xE701, cx, cy, 14, kWFaint);
         }
     }
     {
         // Widgets button: shows or hides both desktop widgets.
-        const float cx = icon(kActWidgetsToggle), d = 4.6f, gap = 1.5f;
+        const float cx = icon(kActWidgetsToggle), d = 5.5f, gap = 1.8f;
         const Color c = g_widgetsShown ? kWWhite : kWFaint;
         for (int i = 0; i < 4; i++) {
             WFill(w, cx - d - gap / 2 + (i % 2) * (d + gap), cy - d - gap / 2 + (i / 2) * (d + gap),
@@ -7913,9 +8347,14 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
         }
     }
     if (st.battery >= 0) {
-        WGlyph(w, BatteryGlyph(st.battery, st.charging), icon(kActBattery), cy, 13, kWWhite);
+        // A name of its own: icon() sets the ink that is read next.
+        const float cx = icon(kActBattery);
+        WGlyph(w, BatteryGlyph(st.battery, st.charging), cx, cy, 16, kWWhite);
     }
-    WHighlight(w, *hot, hover);
+    t_light = ink;
+    if (!leo) {
+        WHighlight(w, *hot, hover);
+    }
     return WidgetToImage(bmp.get(), out);
 }
 
@@ -7949,6 +8388,107 @@ void CutUnderPanels(uint32_t* px, int w, int h, POINT pos) {
     }
 }
 
+// Clear glass over windows: what is behind the panel, blurred, under its film. Taken
+// once, just before the panel shows.
+void GlassUnder(HWND hwnd, uint32_t* px, int w, int h, POINT pos) {
+    constexpr int kShrink = 12;
+    struct Back {
+        HWND hwnd = nullptr;
+        RECT rc{};
+        int w = 0, h = 0;
+        std::vector<float> c;  // b, g, r
+    };
+    static thread_local Back b;
+    if (b.hwnd != hwnd || !IsWindowVisible(hwnd) || b.c.empty()) {
+        MONITORINFO mi{sizeof(mi)};
+        if (!GetMonitorInfoW(MonitorFromPoint({pos.x + w / 2, pos.y + h / 2},
+                                              MONITOR_DEFAULTTONEAREST), &mi)) {
+            return;
+        }
+        b.hwnd = hwnd;
+        b.rc = mi.rcMonitor;
+        const int W = b.rc.right - b.rc.left, H = b.rc.bottom - b.rc.top;
+        b.w = std::max(2, W / kShrink);
+        b.h = std::max(2, H / kShrink);
+        BITMAPINFO bi{};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), b.w, -b.h, 1, 32, BI_RGB};
+        void* bits = nullptr;
+        HDC screen = GetDC(nullptr);
+        HDC mem = CreateCompatibleDC(screen);
+        HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        b.c.assign((size_t)b.w * b.h * 3, 60.0f);
+        if (bmp && bits) {
+            HGDIOBJ old = SelectObject(mem, bmp);
+            SetStretchBltMode(mem, HALFTONE);
+            SetBrushOrgEx(mem, 0, 0, nullptr);
+            StretchBlt(mem, 0, 0, b.w, b.h, screen, b.rc.left, b.rc.top, W, H, SRCCOPY);
+            GdiFlush();
+            auto* p = (const uint8_t*)bits;
+            // Two passes over the neighbours: letters and lines are gone.
+            for (size_t i = 0; i < (size_t)b.w * b.h; i++) {
+                for (int k = 0; k < 3; k++) {
+                    b.c[i * 3 + k] = p[i * 4 + k];
+                }
+            }
+            for (int pass = 0; pass < 2; pass++) {
+                auto from = b.c;
+                for (int y = 0; y < b.h; y++) {
+                    for (int x = 0; x < b.w; x++) {
+                        for (int k = 0; k < 3; k++) {
+                            float sum = 0;
+                            for (int dy = -1; dy <= 1; dy++) {
+                                for (int dx = -1; dx <= 1; dx++) {
+                                    sum += from[((size_t)std::clamp(y + dy, 0, b.h - 1) * b.w +
+                                                 std::clamp(x + dx, 0, b.w - 1)) * 3 + k];
+                                }
+                            }
+                            b.c[((size_t)y * b.w + x) * 3 + k] = sum / 9;
+                        }
+                    }
+                }
+            }
+            SelectObject(mem, old);
+        }
+        if (bmp) {
+            DeleteObject(bmp);
+        }
+        DeleteDC(mem);
+        ReleaseDC(nullptr, screen);
+    }
+    const float fx = (float)b.w / (b.rc.right - b.rc.left), fy = (float)b.h / (b.rc.bottom - b.rc.top);
+    for (int y = 0; y < h; y++) {
+        const float v = std::clamp((y + pos.y - b.rc.top + 0.5f) * fy - 0.5f, 0.0f, b.h - 1.001f);
+        const int y0 = (int)v;
+        const float ty = v - y0;
+        for (int x = 0; x < w; x++) {
+            const float m = std::clamp(t_glass[(size_t)y * w + x], 0.0f, 1.0f);
+            if (m <= 0.002f) {
+                continue;
+            }
+            const float u = std::clamp((x + pos.x - b.rc.left + 0.5f) * fx - 0.5f, 0.0f, b.w - 1.001f);
+            const int x0 = (int)u;
+            const float tx = u - x0;
+            const float* a = &b.c[((size_t)y0 * b.w + x0) * 3];
+            const float* c = a + (size_t)b.w * 3;
+            float col[3], lum = 0;
+            for (int k = 0; k < 3; k++) {
+                col[k] = (a[k] * (1 - tx) + a[k + 3] * tx) * (1 - ty) +
+                         (c[k] * (1 - tx) + c[k + 3] * tx) * ty;
+                lum += col[k] * (k == 0 ? 0.11f : k == 1 ? 0.59f : 0.30f);
+            }
+            // Bright things behind it are dimmed smoothly: white letters stay readable.
+            const float dim = lum > 80 && !LightNow() ? (80 + (lum - 80) * 0.16f) / lum : 1.0f;
+            uint32_t& d = px[(size_t)y * w + x];
+            const float left = m * (1 - (d >> 24) / 255.0f);
+            uint32_t o = 0;
+            for (int k = 0; k < 3; k++) {
+                o |= (uint32_t)std::min(255L, std::lround((d >> 8 * k & 255) + col[k] * dim * left)) << 8 * k;
+            }
+            d = o | (uint32_t)std::min(255L, std::lround((d >> 24) + 255 * left)) << 24;
+        }
+    }
+}
+
 void ShowWidgetImage(HWND hwnd, ClockImage const& img, POINT pos, bool widget = false) {
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
@@ -7964,6 +8504,8 @@ void ShowWidgetImage(HWND hwnd, ClockImage const& img, POINT pos, bool widget = 
         memcpy(bits, img.px.data(), img.px.size() * 4);
         if (widget) {
             CutUnderPanels((uint32_t*)bits, img.w, img.h, pos);
+        } else if (t_over && UnderGlass() && t_glass.size() == (size_t)img.w * img.h) {
+            GlassUnder(hwnd, (uint32_t*)bits, img.w, img.h, pos);
         }
         HGDIOBJ old = SelectObject(mem, bmp);
         SIZE size{img.w, img.h};
@@ -8344,6 +8886,7 @@ void UpdateWidgets(WidgetsState* ws, bool force) {
     GetLocalTime(&now);
 
     MeasureWallpaper();
+    ShareLook();
     // Appearance: Light, Dark or Auto (the mod writes the theme by the hour).
     // The widgets draw their glass and text to match, and redraw when it flips.
     {
@@ -8398,7 +8941,7 @@ void UpdateWidgets(WidgetsState* ws, bool force) {
             ClockImage img;
             if (RenderControlCenter(lv, media, s, &ws->hot[1], ws->hover[1], &img)) {
                 POINT pos = WidgetPlace(1, mon, s, img.w, img.h, g_widgetOffX[1], g_widgetOffY[1]);
-                ws->panels[1] = CcTiles();
+                ws->panels[1] = CcGlass();
                 ShowWidgetFrame(ws, 1, ws->right, std::move(img), pos);
                 ws->rightKey = k;
             }
@@ -9927,8 +10470,18 @@ int SpotAnswerLines() {
     return std::clamp((int)(g_spot.answer.size() + perLine - 1) / perLine, 1, 9);
 }
 
+// Golden Gate: the field and what it found are two pieces of glass.
+bool SpotSplit() {
+    return g_macStyle == 0 && !g_spot.rows.empty() && !g_spot.siri.kind && !g_spot.voice &&
+           g_spot.answer.empty();
+}
+// Where the part under the field begins.
+float SpotTop() {
+    return kSpotFieldH + (SpotSplit() ? 8 : 0);
+}
+
 float SpotPanelH() {
-    float h = kSpotFieldH;
+    float h = SpotTop();
     if (!g_spot.answer.empty() && !g_spot.voice) {
         return h + 18 + SpotAnswerLines() * 19 + 16;
     }
@@ -9950,7 +10503,12 @@ void SpotRender() {
     const float s = g_spot.s, P = kShadowPad;
     const float ph = SpotPanelH();
     const int W = (int)std::ceil((kSpotPanelW + 2 * P) * s), H = (int)std::ceil((ph + 2 * P) * s);
-    auto bmp = WGlassCanvas(W, H, s, {RectF(P, P, kSpotPanelW, ph)}, kSpotFieldH / 2, 128, 0, true);
+    std::vector<RectF> glass = {RectF(P, P, kSpotPanelW, ph)};
+    if (SpotSplit()) {
+        glass = {RectF(P, P, kSpotPanelW, kSpotFieldH),
+                 RectF(P, P + SpotTop(), kSpotPanelW, ph - SpotTop())};
+    }
+    auto bmp = WGlassCanvas(W, H, s, glass, kSpotFieldH / 2, 128, 0, true);
     Graphics g(bmp.get());
     WPaint w = WBegin(&g, s);
     // Search field; a command turns it into Siri (orb and colored rim).
@@ -10054,11 +10612,19 @@ void SpotRender() {
     }
     // Results.
     if (!siri && !g_spot.rows.empty()) {
-        WFill(w, P + 16, P + kSpotFieldH, kSpotPanelW - 32, 1, 0, WTint(40));
-        float y = P + kSpotFieldH + 8;
+        if (!SpotSplit()) {
+            WFill(w, P + 16, P + kSpotFieldH, kSpotPanelW - 32, 1, 0, WTint(40));
+        }
+        float y = P + SpotTop() + 8;
         for (int i = 0; i < (int)g_spot.rows.size(); i++, y += kSpotRowH) {
             auto const& r = g_spot.rows[i];
-            if (i == g_spot.sel) {
+            const bool pick = i == g_spot.sel;
+            const Color white(255, 255, 255, 255);
+            if (pick && g_macStyle == 3) {
+                LinearGradientBrush blue(PointF(0, y * s - 1), PointF(0, (y + kSpotRowH) * s),
+                                         Color(255, 78, 112, 246), Color(255, 14, 55, 231));
+                g.FillRectangle(&blue, P * s, y * s, kSpotPanelW * s, kSpotRowH * s);
+            } else if (pick) {
                 WFill(w, P + 6, y + 2, kSpotPanelW - 12, kSpotRowH - 4, 9, kWBlue);
             } else if (i == g_spot.hover) {
                 WFill(w, P + 6, y + 2, kSpotPanelW - 12, kSpotRowH - 4, 9,
@@ -10078,18 +10644,18 @@ void SpotRender() {
             }
             if (!drawn) {
                 wchar_t gl = r.kind == 1 ? 0xE774 : r.kind == 2 ? 0xE8B7 : 0xE71D;
-                WGlyph(w, gl, icx, icy, 14, kWWhite);
+                WGlyph(w, gl, icx, icy, 14, pick ? white : Color(kWWhite));
             }
             WText(w, r.title.c_str(), P + 52, y, kSpotPanelW - 52 - 104, kSpotRowH, 12,
-                  FontStyleRegular, kWWhite);
+                  FontStyleRegular, pick ? white : Color(kWWhite));
             WText(w, r.sub.c_str(), P + kSpotPanelW - 110, y, 96, kSpotRowH, 10,
-                  FontStyleRegular, i == g_spot.sel ? kWWhite : kWDim, 2);
+                  FontStyleRegular, pick ? white : Color(kWDim), 2);
         }
     }
     ClockImage img;
     if (WidgetToImage(bmp.get(), &img)) {
         ShowWidgetImage(g_spot.hwnd, img, g_spot.pos);
-        SetGlassOver(kOverSpot, g_spot.pos, s, {RectF(P, P, kSpotPanelW, ph)}, kSpotFieldH / 2);
+        SetGlassOver(kOverSpot, g_spot.pos, s, glass, kSpotFieldH / 2);
     }
 }
 
@@ -10099,7 +10665,7 @@ int SpotRowAt(LPARAM lp) {
     if (x < P + 8 || x > P + kSpotPanelW - 8) {
         return -1;
     }
-    float top = P + kSpotFieldH + 8;
+    float top = P + SpotTop() + 8;
     if (y < top) {
         return -1;
     }
@@ -10502,7 +11068,7 @@ const LpKind kLpKinds[] = {
      L"super bear adventure"},
     {L"Utilities",
      L"windhawk|fan|fancontrol|virtualbox|avast|settings|calculator|clock|recorder|magnifier|"
-     L"narrator|keyboard|security|driver|amd|cleanup|defragment|registry|finder|activity monitor|"
+     L"narrator|keyboard|security|driver|amd|cleanup|defragment|registry|finder|activity monitor|face id|"
      L"digital color meter|system information|disk utility|console|screenshot|grapher|font book|"
      L"image capture|print center|audio midi setup|colorsync utility|voiceover utility|"
      L"bluetooth file exchange|screen sharing|command palette|powertoys|control panel|file explorer|"
@@ -11712,6 +12278,7 @@ void OpenMission() {
 // ---------------------------------------------------------------------------
 
 const wchar_t kLockClass[] = L"WindhawkMacTahoeAppLock";
+const wchar_t kFaceClass[] = L"WindhawkMacTahoeFaceId";
 
 struct AppLockState {
     HWND hwnd = nullptr;
@@ -11742,6 +12309,13 @@ struct AppLockState {
     std::vector<std::pair<HWND, ULONGLONG>> shown;  // New windows, checked a moment later.
     UINT_PTR shownTimer = 0;
     bool unlocking = false;
+    HANDLE faceProc = nullptr;  // Face ID.exe, looking through the camera.
+    int face = 0;  // 0 not set up, 1 looking, 2 nobody known seen, 3 known, 4 no camera.
+    ULONGLONG faceAt = 0;  // Since when.
+    HWND notch = nullptr;  // Shows it; stays a moment after the lock is gone.
+    ULONGLONG notchAt = 0, notchEnd = 0;
+    HMONITOR notchMon = nullptr;
+    float notchS = 1;
 };
 [[clang::no_destroy]] AppLockState g_lock;
 
@@ -11763,7 +12337,8 @@ void LockLog(PCWSTR fmt, ...) {
 #define LockLog(...) ((void)0)
 #endif
 
-constexpr UINT_PTR kLockAnimTimer = 1, kLockCheckTimer = 2, kLockFocusTimer = 3;
+constexpr UINT_PTR kLockAnimTimer = 1, kLockCheckTimer = 2, kLockFocusTimer = 3,
+                   kLockFaceTimer = 4;
 
 // "\Device\HarddiskVolume3\..." to "C:\...".
 std::wstring DosPathOf(std::wstring const& nt) {
@@ -12097,6 +12672,274 @@ Gdiplus::RectF LockCancelRect() {
     return Gdiplus::RectF(f.X + 70, f.Y + 78, 140, 30);
 }
 
+// Face ID: our own app looks for a face that was taught to it and ends with 77
+// when it sees one. It lies in Program Files, where only an administrator can
+// put another one in its place. The password works all the while.
+constexpr DWORD kFaceKnown = 77;
+// The notch of Face ID: its open size, and the times (ms) of what it shows.
+constexpr float kFaceW = 194, kFaceH = 194, kFaceEar = 12, kFaceSmallW = 120, kFaceSmallH = 28;
+constexpr int kFaceGrow = 280, kFaceUnlock = 330, kFaceHold = 1650, kFaceShrink = 240;
+
+// One picture of it. `t`: since the state began, `open`: 0 the usual notch, 1 full size.
+void FaceNotchDraw(Gdiplus::Graphics& g, float s, int state, float t, float open) {
+    using namespace Gdiplus;
+    const float cw = kFaceW + 2 * kFaceEar;
+    const float w = kFaceSmallW + (kFaceW - kFaceSmallW) * open,
+                h = kFaceSmallH + (kFaceH - kFaceSmallH) * open;
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.ScaleTransform(s, s);
+    {
+        // Small curves beside the top corners, as on the real notch.
+        const float l = (cw - w) / 2, r = l + w, e = kFaceEar * std::min(1.0f, open),
+                    c = std::min(46.0f, h / 2 - 1);
+        GraphicsPath p;
+        p.AddBezier(l - e, 0.0f, l - e * .3f, 0.0f, l, e * .3f, l, e);
+        p.AddArc(l, h - 2 * c, 2 * c, 2 * c, 180.0f, -90.0f);
+        p.AddArc(r - 2 * c, h - 2 * c, 2 * c, 2 * c, 90.0f, -90.0f);
+        p.AddBezier(r, e, r, e * .3f, r + e * .3f, 0.0f, r + e, 0.0f);
+        p.CloseFigure();
+        SolidBrush black(Color(255, 0, 0, 0));
+        g.FillPath(&black, &p);
+        g.SetClip(&p);
+    }
+    const float seen = std::clamp((open - 0.45f) / 0.55f, 0.0f, 1.0f);
+    if (seen <= 0) {
+        return;
+    }
+    const bool lost = state == 2 || state == 4;
+    auto col = [&](float a) {
+        const BYTE al = (BYTE)(255 * std::clamp(a * seen, 0.0f, 1.0f));
+        return lost ? Color(al, 142, 142, 147) : Color(al, 106, 168, 255);
+    };
+    auto pen = [&](Pen& p) {
+        p.SetStartCap(LineCapRound);
+        p.SetEndCap(LineCapRound);
+        p.SetLineJoin(LineJoinRound);
+    };
+    const float R = 52, cx = cw / 2 + (lost && t < 500 ? std::sin(t / 26) * 10 * (1 - t / 500) : 0),
+                cy = h / 2 + 4;
+    const float k = 0.5f + 0.5f * seen;  // Comes up with the notch.
+    g.TranslateTransform(cx, cy);
+    g.ScaleTransform(k, k);
+    if (state == 1 || state == 2 || state == 4 || (state == 3 && t < 180)) {
+        // The four corners grow together to a rounded square, then to a ring.
+        const float join = state == 3 ? std::clamp(t / 110, 0.0f, 1.0f) : 0;
+        const float round = state == 3 ? std::clamp((t - 90) / 90, 0.0f, 1.0f) : 0;
+        const float c = 20 + (R - 20) * round, gap = 15 * (1 - join) + 0.01f;
+        Pen p(col(1), 6.2f);
+        pen(p);
+        for (int i = 0; i < 4; i++) {
+            GraphicsPath q;
+            const float mid = std::max(gap, R - c);
+            q.AddLine(-R, -gap, -R, -mid);
+            q.AddArc(-R, -R, 2 * c, 2 * c, 180.0f, 90.0f);
+            q.AddLine(-mid, -R, -gap, -R);
+            GraphicsState st = g.Save();
+            g.RotateTransform(90.0f * i);
+            g.DrawPath(&p, &q);
+            g.Restore(st);
+        }
+        const float in = state == 3 ? 1 - std::clamp(t / 90, 0.0f, 1.0f) : 1;
+        if (in > 0) {
+            Pen f(col(in), 6.2f);
+            pen(f);
+            g.DrawLine(&f, -24.0f, -23.0f, -24.0f, -9.0f);
+            g.DrawLine(&f, 24.0f, -23.0f, 24.0f, -9.0f);
+            GraphicsPath nose, mouth;
+            nose.AddLine(2.0f, -23.0f, -5.0f, 6.0f);
+            nose.AddLine(-5.0f, 6.0f, 3.0f, 6.0f);
+            g.DrawPath(&f, &nose);
+            mouth.AddBezier(-26.0f, 20.0f, -13.0f, 32.0f, 13.0f, 32.0f, 26.0f, 20.0f);
+            g.DrawPath(&f, &mouth);
+        }
+    } else if (state == 3) {
+        const float spin = std::clamp((t - 180) / 420, 0.0f, 1.0f);
+        if (spin < 1) {
+            // Two rings turning in space, each with the trail it leaves.
+            const float ease = 1 - (1 - spin) * (1 - spin);
+            for (int ring = 0; ring < 2; ring++) {
+                for (int i = 6; i >= 0; i--) {
+                    const float at = std::max(0.0f, ease - i * 0.035f * (1 - spin));
+                    const float turn = at * 3.14159265f * (ring ? 3.0f : 2.0f);
+                    const float rx = std::max(2.0f, R * std::fabs(std::cos(turn)));
+                    GraphicsState st = g.Save();
+                    g.RotateTransform((ring ? 70.0f : -40.0f) * (1 - at));
+                    const float a = i ? 0.16f * (1 - i / 7.0f) + 0.05f : 1.0f - 0.35f * ring;
+                    Pen p(col(a), i ? 3.5f : 6.2f - 1.5f * ring);
+                    g.DrawEllipse(&p, -rx, -R, 2 * rx, 2 * R);
+                    g.Restore(st);
+                }
+            }
+        } else {
+            Pen p(col(1), 6.2f);
+            pen(p);
+            g.DrawEllipse(&p, -R, -R, 2 * R, 2 * R);
+            const float d = std::clamp((t - 640) / 200, 0.0f, 1.0f);
+            const PointF A(-19, 2), B(-6, 15), C(20, -14);
+            const float ab = 18.4f, bc = 38.9f, len = d * (ab + bc);
+            if (d > 0) {
+                const float u = std::min(1.0f, len / ab), v = std::max(0.0f, (len - ab) / bc);
+                GraphicsPath q;
+                q.AddLine(A, PointF(A.X + (B.X - A.X) * u, A.Y + (B.Y - A.Y) * u));
+                if (v > 0) {
+                    q.AddLine(B, PointF(B.X + (C.X - B.X) * v, B.Y + (C.Y - B.Y) * v));
+                }
+                g.DrawPath(&p, &q);
+            }
+        }
+    }
+    g.ResetTransform();
+    g.ScaleTransform(s, s);
+    if (state == 1) {
+        SolidBrush on(Color((BYTE)(255 * seen), 50, 215, 75));  // The camera is on.
+        g.FillEllipse(&on, cw / 2 - 2.5f, 9.0f, 5.0f, 5.0f);
+    }
+}
+
+void FaceNotchPaint(HWND h) {
+    const ULONGLONG now = GetTickCount64();
+    const float t = (float)(now - g_lock.faceAt);
+    float open = std::min(1.0f, (now - g_lock.notchAt) / (float)kFaceGrow);
+    open = 1 - (1 - open) * (1 - open) * (1 - open);
+    if (g_lock.notchEnd) {
+        const float c = std::min(1.0f, (now - g_lock.notchEnd) / (float)kFaceShrink);
+        open *= 1 - c * c;
+    }
+    const float s = g_lock.notchS;
+    const int W = (int)std::ceil((kFaceW + 2 * kFaceEar) * s), H = (int)std::ceil(kFaceH * s) + 1;
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), W, -H, 1, 32, BI_RGB};
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (bmp && bits) {
+        HGDIOBJ old = SelectObject(mem, bmp);
+        {
+            Gdiplus::Bitmap view(W, H, W * 4, PixelFormat32bppPARGB, (BYTE*)bits);
+            Gdiplus::Graphics g(&view);
+            g.Clear(Gdiplus::Color(0, 0, 0, 0));
+            FaceNotchDraw(g, s, g_lock.notchEnd && g_lock.face == 0 ? -1 : g_lock.face, t, open);
+        }
+        GdiFlush();
+        SIZE size{W, H};
+        POINT src{0, 0};
+        BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        UpdateLayeredWindow(h, screen, nullptr, &size, mem, &src, 0, &bf, ULW_ALPHA);
+        SelectObject(mem, old);
+    }
+    if (bmp) {
+        DeleteObject(bmp);
+    }
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+}
+
+// It goes back to the usual size and away.
+void FaceNotchEnd() {
+    if (g_lock.notch && !g_lock.notchEnd) {
+        g_lock.notchEnd = GetTickCount64();
+        SetTimer(g_lock.notch, 1, 15, nullptr);
+    }
+}
+
+void LockFaceIdStop() {
+    if (g_lock.faceProc) {
+        TerminateProcess(g_lock.faceProc, 0);  // Lets go of the camera at once.
+        CloseHandle(g_lock.faceProc);
+        g_lock.faceProc = nullptr;
+    }
+}
+
+void LockFaceIdStart() {
+    LockFaceIdStop();
+    wchar_t data[MAX_PATH] = L"";
+    if (!g_lock.hwnd || GetTickCount64() < g_lock.waitUntil ||
+        !GetEnvironmentVariableW(L"APPDATA", data, MAX_PATH) ||
+        GetFileAttributesW((std::wstring(data) + L"\\Macam Mac\\faces.dat").c_str()) ==
+            INVALID_FILE_ATTRIBUTES) {
+        g_lock.face = 0;
+        FaceNotchEnd();
+        return;
+    }
+    const std::wstring app = MacDir() + L"Face ID.exe";
+    std::wstring line = L"\"" + app + L"\" --unlock";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(app.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, nullptr, &si, &pi)) {
+        g_lock.face = 0;
+        FaceNotchEnd();
+        return;
+    }
+    CloseHandle(pi.hThread);
+    g_lock.faceProc = pi.hProcess;
+    g_lock.face = 1;
+    g_lock.faceAt = GetTickCount64();
+    SetTimer(g_lock.hwnd, kLockFaceTimer, 60, nullptr);
+    if (g_lock.notch && !g_lock.notchEnd && g_lock.notchS == g_lock.s &&
+        g_lock.notchMon == MonitorFromWindow(g_lock.hwnd, MONITOR_DEFAULTTOPRIMARY)) {
+        SetTimer(g_lock.notch, 1, 15, nullptr);
+        return;
+    }
+    if (g_lock.notch) {
+        DestroyWindow(g_lock.notch);
+    }
+    g_lock.notchS = g_lock.s;
+    g_lock.notchMon = MonitorFromWindow(g_lock.hwnd, MONITOR_DEFAULTTOPRIMARY);
+    g_lock.notchAt = g_lock.faceAt;
+    g_lock.notchEnd = 0;
+    const int W = (int)std::ceil((kFaceW + 2 * kFaceEar) * g_lock.s);
+    g_lock.notch = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kFaceClass,
+        L"Face ID", WS_POPUP, (g_lock.mon.left + g_lock.mon.right - W) / 2, g_lock.mon.top, W,
+        (int)std::ceil(kFaceH * g_lock.s) + 1, nullptr, nullptr, g_hInst, nullptr);
+    if (g_lock.notch) {
+        FaceNotchPaint(g_lock.notch);
+        ShowWindow(g_lock.notch, SW_SHOWNOACTIVATE);
+        SetTimer(g_lock.notch, 1, 15, nullptr);
+    }
+}
+
+LRESULT CALLBACK FaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;  // The password field keeps the keyboard.
+        case WM_TIMER: {
+            const ULONGLONG now = GetTickCount64();
+            if (g_lock.notchEnd && now - g_lock.notchEnd > kFaceShrink) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (g_lock.face == 3 && !g_lock.notchEnd && now - g_lock.faceAt > kFaceHold) {
+                g_lock.notchEnd = now;
+            }
+            // Over the lock, which comes to the front again by itself.
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            FaceNotchPaint(hwnd);
+            if (g_lock.face != 3 && !g_lock.notchEnd &&
+                now - std::max(g_lock.notchAt, g_lock.faceAt) > 700) {
+                SetTimer(hwnd, 1, 250, nullptr);  // Nothing moves.
+            }
+            return 0;
+        }
+        case WM_LBUTTONUP:
+            if (g_lock.hwnd && (g_lock.face == 2 || g_lock.face == 4)) {
+                LockFaceIdStart();  // Looks again.
+                InvalidateRect(g_lock.hwnd, nullptr, FALSE);
+            }
+            return 0;
+        case WM_DESTROY:
+            if (hwnd == g_lock.notch) {
+                g_lock.notch = nullptr;
+                g_lock.notchEnd = 0;
+            }
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
 void LockPaint(HDC dc) {
     using namespace Gdiplus;
     const float s = g_lock.s;
@@ -12142,6 +12985,15 @@ void LockPaint(HDC dc) {
         sub = t;
     } else if (g_lock.wrong) {
         sub = Tr(L"Wrong password.", L"Kata sandi salah.");
+    } else if (g_lock.face == 1) {
+        sub = Tr(L"is locked. Look at the camera, or enter the password.",
+                 L"terkunci. Lihat ke kamera, atau masukkan kata sandi.");
+    } else if (g_lock.face == 2) {
+        sub = Tr(L"Face not recognized. Click the notch to try again, or enter the password.",
+                 L"Wajah tidak dikenali. Klik notch untuk coba lagi, atau masukkan kata sandi.");
+    } else if (g_lock.face == 4) {
+        sub = Tr(L"The camera can't be used. Enter the password to open it.",
+                 L"Kamera tidak bisa dipakai. Masukkan kata sandi untuk membukanya.");
     }
     WText(w, sub.c_str(), 0, cy + 14, Wd, 24, 11, FontStyleRegular,
           g_lock.wrong || now < g_lock.waitUntil ? Color(255, 255, 105, 97) : kWDim, 1);
@@ -12255,6 +13107,10 @@ void LockClose(bool unlocked, bool quit = false) {
         return;
     }
     HWND h = g_lock.hwnd;
+    LockFaceIdStop();
+    if (g_lock.face != 3) {
+        FaceNotchEnd();  // A known face: it finishes over the opened app.
+    }
     g_lock.hwnd = nullptr;
     g_lock.bg.reset();
     SecureZeroMemory(g_lock.typed.data(), g_lock.typed.size() * sizeof(wchar_t));
@@ -12406,6 +13262,37 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 LockClose(false);
                 return 0;
             }
+            if (wp == kLockFaceTimer && hwnd == g_lock.hwnd) {
+                if (g_lock.face == 3) {
+                    // The app opens while the ring still turns.
+                    if (GetTickCount64() - g_lock.faceAt > kFaceUnlock) {
+                        KillTimer(hwnd, kLockFaceTimer);
+                        g_lock.fails = 0;
+                        LockClose(true);
+                    }
+                    return 0;
+                }
+                if (g_lock.faceProc && WaitForSingleObject(g_lock.faceProc, 0) == WAIT_TIMEOUT) {
+                    return 0;
+                }
+                DWORD code = 0;
+                if (g_lock.faceProc) {
+                    GetExitCodeProcess(g_lock.faceProc, &code);
+                }
+                LockFaceIdStop();
+                g_lock.face = code == kFaceKnown ? 3 : code == 2 ? 0 : code == 3 ? 2 : 4;
+                g_lock.faceAt = GetTickCount64();
+                if (g_lock.face != 3) {
+                    KillTimer(hwnd, kLockFaceTimer);
+                }
+                if (g_lock.face == 0) {
+                    FaceNotchEnd();
+                } else if (g_lock.notch) {
+                    SetTimer(g_lock.notch, 1, 15, nullptr);
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             if (wp == kLockAnimTimer) {
                 const ULONGLONG now = GetTickCount64();
                 if (now - g_lock.shakeAt > 600 && now >= g_lock.waitUntil) {
@@ -12437,6 +13324,11 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 LockSubmit();
             } else if (g_lock.hoverCancel) {
                 LockClose(false, true);
+            }
+            return 0;
+        case WM_DESTROY:
+            if (!g_lock.hwnd || hwnd == g_lock.hwnd) {
+                LockFaceIdStop();
             }
             return 0;
         case WM_SETCURSOR:
@@ -12814,6 +13706,7 @@ void LockShow(HWND target, std::wstring const& key, std::wstring const& exe, DWO
     if (GetTickCount64() < g_lock.waitUntil) {
         SetTimer(g_lock.hwnd, kLockAnimTimer, 250, nullptr);
     }
+    LockFaceIdStart();
     InvalidateRect(g_lock.hwnd, nullptr, FALSE);
 }
 
@@ -13005,9 +13898,7 @@ void CALLBACK HotCornerProc(HWND, UINT, UINT_PTR, DWORD) {
     static int corner = 0;
     static ULONGLONG since = 0;
     static bool fired = false;
-    QUERY_USER_NOTIFICATION_STATE qs = QUNS_ACCEPTS_NOTIFICATIONS;
-    SHQueryUserNotificationState(&qs);
-    if (!g_s.hotCorners || qs == QUNS_RUNNING_D3D_FULL_SCREEN || qs == QUNS_PRESENTATION_MODE) {
+    if (!g_s.hotCorners) {
         corner = 0;
         return;
     }
@@ -13042,6 +13933,12 @@ void CALLBACK HotCornerProc(HWND, UINT, UINT_PTR, DWORD) {
     }
     if (!fired && now - since >= 100) {
         fired = true;
+        // Asked only here: it is too slow for sixteen times a second.
+        QUERY_USER_NOTIFICATION_STATE qs = QUNS_ACCEPTS_NOTIFICATIONS;
+        SHQueryUserNotificationState(&qs);
+        if (qs == QUNS_RUNNING_D3D_FULL_SCREEN || qs == QUNS_PRESENTATION_MODE) {
+            return;
+        }
         OpenOverlay(c == 1 ? kOvLaunchpad : kOvMission);
     }
 }
@@ -15073,30 +15970,219 @@ POINT PopPlace(int wpx, int hpx) {
     return p;
 }
 
+// Menu bar menus. Commands go to the app in use with the standard Windows
+// shortcuts, or open Windows features.
+enum MenuCmd : UINT {
+    kCmdNone = 0,
+    kCmdAbout,
+    kCmdStartMenu,
+    kCmdLaunchpad,
+    kCmdSettings,
+    kCmdStore,
+    kCmdForceQuit,
+    kCmdSleep,
+    kCmdRestart,
+    kCmdShutDown,
+    kCmdLock,
+    kCmdLogOut,
+    kCmdExplorer,
+    kCmdHideApp,
+    kCmdQuitApp,
+    kCmdNewWindow,
+    kCmdNewTab,
+    kCmdOpen,
+    kCmdSave,
+    kCmdPrint,
+    kCmdClose,
+    kCmdRecycleBin,
+    kCmdEmptyTrash,
+    kCmdUndo,
+    kCmdRedo,
+    kCmdCut,
+    kCmdCopy,
+    kCmdPaste,
+    kCmdSelectAll,
+    kCmdFind,
+    kCmdEmoji,
+    kCmdZoomIn,
+    kCmdZoomOut,
+    kCmdActualSize,
+    kCmdReload,
+    kCmdFullScreen,
+    kCmdGoDesktop,
+    kCmdGoDocuments,
+    kCmdGoDownloads,
+    kCmdGoHome,
+    kCmdGoThisPC,
+    kCmdMinimize,
+    kCmdZoom,
+    kCmdTileLeft,
+    kCmdTileRight,
+    kCmdShowAll,
+    kCmdShowDesktop,
+    kCmdAppHelp,
+    kCmdSearch,
+    kCmdWindowsHelp,
+    kCmdRecent,
+    kCmdRecentClear,
+    kCmdHideOthers,
+    kCmdShowHidden,
+    kCmdNewFolder,
+    kCmdGetInfo,
+    kCmdToTrash,
+    kCmdAsIcons,
+    kCmdAsList,
+    kCmdGoBack,
+    kCmdGoRecents,
+    kCmdGoApps,
+    kCmdGoPictures,
+    kCmdNewItem,
+    kCmdView1,  // Ctrl+1 to Ctrl+4 in our own apps.
+    kCmdView2,
+    kCmdView3,
+    kCmdView4,
+    kCmdTileFirst = 100,    // + index in kTiles
+    kCmdRecentFirst = 200,  // + index in g_recentMenu
+};
+
+// The sign in front of a menu row, as in macOS 26 (Segoe Fluent Icons). 0: none.
+wchar_t MenuSign(int cmd) {
+    if (g_macStyle >= 2) {
+        return 0;
+    }
+    if (g_macStyle == 0) {
+        // Golden Gate keeps it to a few rows.
+        return cmd == kCmdAbout ? 0xE7F8 : cmd == kCmdSettings ? 0xE713 : cmd == kCmdStore ? 0xE719 : 0;
+    }
+    if (cmd >= kCmdRecentFirst) {
+        return 0xE8A5;
+    }
+    if (cmd >= kCmdTileFirst) {
+        return 0xE784;
+    }
+    switch (cmd) {
+        case kCmdAbout: return 0xE7F8;
+        case kCmdSettings: return 0xE713;
+        case kCmdStore: return 0xE719;
+        case kCmdLaunchpad: case kCmdGoApps: return 0xE71D;
+        case kCmdForceQuit: case kCmdClose: return 0xE711;
+        case kCmdSleep: return 0xE708;
+        case kCmdRestart: return 0xE72C;
+        case kCmdShutDown: case kCmdQuitApp: return 0xE7E8;
+        case kCmdLock: return 0xE72E;
+        case kCmdLogOut: return 0xF3B1;
+        case kCmdExplorer: case kCmdNewWindow: return 0xE78B;
+        case kCmdHideApp: case kCmdHideOthers: return 0xED1A;
+        case kCmdShowHidden: return 0xE7B3;
+        case kCmdNewTab: case kCmdNewItem: return 0xE710;
+        case kCmdNewFolder: return 0xE8F4;
+        case kCmdOpen: return 0xE8E5;
+        case kCmdSave: return 0xE74E;
+        case kCmdPrint: return 0xE749;
+        case kCmdRecycleBin: case kCmdEmptyTrash: case kCmdToTrash: case kCmdRecentClear: return 0xE74D;
+        case kCmdUndo: return 0xE7A7;
+        case kCmdRedo: return 0xE7A6;
+        case kCmdCut: return 0xE8C6;
+        case kCmdCopy: return 0xE8C8;
+        case kCmdPaste: return 0xE77F;
+        case kCmdSelectAll: return 0xE8B3;
+        case kCmdFind: case kCmdSearch: return 0xE721;
+        case kCmdEmoji: return 0xE76E;
+        case kCmdZoomIn: return 0xE8A3;
+        case kCmdZoomOut: return 0xE71F;
+        case kCmdActualSize: return 0xE9A6;
+        case kCmdReload: return 0xE72C;
+        case kCmdFullScreen: case kCmdZoom: return 0xE740;
+        case kCmdMinimize: return 0xE921;
+        case kCmdGoDesktop: case kCmdGoThisPC: case kCmdShowDesktop: return 0xE7F4;
+        case kCmdGoDocuments: return 0xE8A5;
+        case kCmdGoDownloads: return 0xE896;
+        case kCmdGoHome: return 0xE80F;
+        case kCmdGoPictures: return 0xE8B9;
+        case kCmdGoBack: return 0xE72B;
+        case kCmdGoRecents: case kCmdRecent: return 0xE823;
+        case kCmdShowAll: return 0xE7C4;
+        case kCmdAppHelp: case kCmdWindowsHelp: return 0xE897;
+        case kCmdGetInfo: return 0xE946;
+        case kCmdAsIcons: return 0xF0E2;
+        case kCmdAsList: return 0xE8FD;
+    }
+    return 0;
+}
+
+// How a menu looks in each macOS: height of a row, its inset, its corner, the
+// menu's own corner and the size of the letters.
+struct MenuLook {
+    float row, in, pick, round, font;
+};
+MenuLook const& MenuNow() {
+    static const MenuLook k[] = {
+        {24, 5, 7, 12, 12.5f}, {24, 5, 7, 12, 12.5f}, {22, 5, 4, 6, 12.5f}, {19, 0, 0, 4, 12.5f}};
+    return k[std::clamp(g_macStyle, 0, 3)];
+}
+
+// As wide as its longest row.
+float PopMenuWidth(float s) {
+    using namespace Gdiplus;
+    HDC dc = GetDC(nullptr);
+    float need = 0;
+    {
+        Graphics g(dc);
+        WPaint w = WBegin(&g, s);
+        Font text(w.text.get(), MenuNow().font * s, FontStyleRegular, UnitPixel),
+            key(w.text.get(), 11 * s, FontStyleRegular, UnitPixel);
+        for (auto const& row : g_pop.menuRows) {
+            const auto tab = row.text.find(L'\t');
+            RectF a, b;
+            g.MeasureString(row.text.c_str(), tab == std::wstring::npos ? -1 : (int)tab, &text,
+                            PointF(0, 0), &a);
+            if (tab != std::wstring::npos) {
+                g.MeasureString(row.text.c_str() + tab + 1, -1, &key, PointF(0, 0), &b);
+                b.Width += 26 * s;
+            }
+            need = std::max(need, (a.Width + b.Width) / s);
+        }
+    }
+    ReleaseDC(nullptr, dc);
+    return std::clamp(std::ceil(need) + (g_macStyle == 1 ? 58 : 36), 190.0f, 420.0f);
+}
+
 // Lays a menu bar menu out in glass; draws it when w is given. Returns the
 // height. Rows carry "label\tshortcut".
 float PopMenuLayout(WPaint* w, float W) {
     using namespace Gdiplus;
     const float P = kShadowPad;
+    const MenuLook& m = MenuNow();
+    const bool leo = g_macStyle == 3;
+    // Tahoe has a column for the signs; Golden Gate only shifts the rows that have one.
+    const float text0 = leo ? 20 : g_macStyle == 2 ? 17 : g_macStyle == 1 ? 38 : 16;
     g_pop.items.clear();
-    float y = P + 6;
+    float y = P + (leo ? 4 : 5);
     for (auto const& row : g_pop.menuRows) {
         if (row.sep) {
+            const float in = leo ? 1.0f : m.in + 9;
             if (w) {
-                WFill(*w, P + 10, y + 4, W - 20, 1, 0, WTint(38));
+                WFill(*w, P + in, y + (leo ? 5.5f : 5), W - 2 * in, 1, 0, WTint(leo ? 30 : 38));
             }
-            y += 9;
+            y += leo ? 12 : 11;
             continue;
         }
         PopItem it;
-        it.r = RectF(P + 6, y, W - 12, 26);
+        it.r = RectF(P + m.in, y, W - 2 * m.in, m.row);
         it.cmd = row.cmd;
-        it.radius = 6;
+        it.radius = m.pick;
         g_pop.items.push_back(it);
         const int idx = (int)g_pop.items.size() - 1;
         if (w) {
-            if (idx == g_pop.hover) {
-                WFill(*w, P + 6, y, W - 12, 26, 6, WTint(34));
+            const bool pick = idx == g_pop.hover && row.enabled;
+            if (pick && leo) {
+                LinearGradientBrush blue(PointF(0, y * w->s - 1), PointF(0, (y + m.row) * w->s),
+                                         Color(255, 78, 112, 246), Color(255, 14, 55, 231));
+                w->g->FillRectangle(&blue, it.r.X * w->s, y * w->s, it.r.Width * w->s, m.row * w->s);
+            } else if (pick) {
+                const uint32_t a = g_widgetAccent;
+                WFill(*w, it.r.X, y, it.r.Width, m.row, m.pick,
+                      Color(255, (BYTE)(a >> 16), (BYTE)(a >> 8), (BYTE)a));
             }
             std::wstring text = row.text, key;
             auto tab = text.find(L'\t');
@@ -15104,60 +16190,100 @@ float PopMenuLayout(WPaint* w, float W) {
                 key = text.substr(tab + 1);
                 text.resize(tab);
             }
-            const Color c = row.enabled ? kWWhite : kWFaint;
-            const float kw = key.empty() ? 0 : 80;
-            WText(*w, text.c_str(), P + 16, y, W - 32 - kw, 26, 12.5f, FontStyleRegular, c);
+            const Color white(255, 255, 255, 255);
+            const Color c = pick ? white : row.enabled ? Color(kWWhite) : Color(kWFaint);
+            float x = text0;
+            if (const wchar_t sign = MenuSign(row.cmd)) {
+                WGlyph(*w, sign, P + 23, y + m.row / 2, 12.5f, c);
+                x = 38;
+            }
+            const float kw = key.empty() ? 0 : 110;
+            WText(*w, text.c_str(), P + x, y, W - x - 10 - (key.empty() ? 0 : 20), m.row, m.font,
+                  FontStyleRegular, c);
             if (!key.empty()) {
-                WText(*w, key.c_str(), P + W - 16 - 80, y, 80, 26, 10.5f, FontStyleRegular,
-                      kWDim, 2);
+                WText(*w, key.c_str(), P + W - 14 - kw, y, kw, m.row, 11, FontStyleRegular,
+                      pick ? white : leo ? c : Color(kWDim), 2);
             }
         }
-        y += 26;
+        y += m.row;
     }
-    return y + 4 - P;
+    return y + (leo ? 4 : 5) - P;
 }
 
-// The power question (restart, shut down, sign out) as a glass card, like the
-// widgets. Buttons: 1 OK, 2 Cancel.
+float PopConfirmWidth() {
+    return g_macStyle == 3 ? 400 : g_macStyle == 2 ? 260 : 300;
+}
+// The power question (restart, shut down, sign out), as each macOS asks it: two wide
+// buttons under the text, in Leopard two small gel ones at the right. Buttons: 1 OK, 2 Cancel.
 float PopConfirmLayout(WPaint* w, float W) {
     using namespace Gdiplus;
     const float P = kShadowPad;
-    const float H = 156;
+    const bool leo = g_macStyle == 3, mid = g_macStyle == 2;
+    const float H = leo ? 132 : mid ? 176 : 136;
     g_pop.items.clear();
     if (w) {
-        WText(*w, L"macOS Tahoe Desktop", P + 18, P + 10, W - 36, 20, 10.5f,
-              FontStyleBold, kWDim);
-        Font f(w->text.get(), 12.5f * w->s, FontStyleRegular, UnitPixel);
+        float x = P + 20, y = P + 20, tw = W - 40;
+        const float d = leo ? 46.0f : 44.0f;
+        if (leo || mid) {
+            // The sign of what is asked: beside the text in Leopard, above it in Sequoia.
+            const float cx = leo ? P + 44 : P + W / 2, cy = leo ? P + 46 : P + 40;
+            WFill(*w, cx - d / 2, cy - d / 2, d, d, 10, Color(255, 142, 142, 147));
+            WGlyph(*w, 0xE7E8, cx, cy, d * 0.5f, Color(255, 255, 255, 255));
+            if (leo) {
+                x = P + 84;
+                tw = W - 104;
+            } else {
+                y = P + 72;
+            }
+        }
+        Font f(w->text.get(), 12.5f * w->s, FontStyleBold, UnitPixel);
         SolidBrush b(kWWhite);
         StringFormat fmt;
-        fmt.SetAlignment(StringAlignmentNear);
+        fmt.SetAlignment(mid ? StringAlignmentCenter : StringAlignmentNear);
         fmt.SetLineAlignment(StringAlignmentNear);
         fmt.SetTrimming(StringTrimmingEllipsisWord);
         w->g->DrawString(g_pop.confirmText.c_str(), -1, &f,
-                         RectF((P + 18) * w->s, (P + 38) * w->s, (W - 36) * w->s,
-                               58 * w->s),
-                         &fmt, &b);
+                         RectF(x * w->s, y * w->s, tw * w->s, 52 * w->s), &fmt, &b);
     }
+    const float bh = leo ? 21 : 30, wide = (W - 32 - 8) / 2, bw = leo ? 82 : wide;
     PopItem ok;
-    ok.r = RectF(P + W - 196, P + H - 46, 84, 30);
+    ok.r = RectF(P + W - (leo ? 20 : 16) - bw, P + H - (leo ? 20 : 16) - bh, bw, bh);
     ok.cmd = 1;
-    ok.radius = 8;
+    ok.radius = mid ? 6 : bh / 2;
     g_pop.items.push_back(ok);
-    PopItem cancel;
-    cancel.r = RectF(P + W - 104, P + H - 46, 84, 30);
+    PopItem cancel = ok;
+    cancel.r.X -= bw + (leo ? 12 : 8);
     cancel.cmd = 2;
-    cancel.radius = 8;
     g_pop.items.push_back(cancel);
     if (w) {
         for (int i = 0; i < 2; i++) {
             auto const& it = g_pop.items[i];
-            Color fill = i == 0 ? kWBlue : WTint(46);
-            if (i == g_pop.hover) {
-                fill = i == 0 ? Color(255, 40, 150, 255) : WTint(80);
+            const bool over = i == g_pop.hover;
+            if (leo) {
+                // Gel: light above, a glow below.
+                GraphicsPath p;
+                const float s = w->s;
+                WRounded(p, RectF(it.r.X * s, it.r.Y * s, it.r.Width * s, it.r.Height * s), it.radius * s);
+                LinearGradientBrush gel(PointF(0, it.r.Y * s - 1), PointF(0, (it.r.Y + bh) * s + 1),
+                                        Color(), Color());
+                const Color blue[] = {Color(255, 214, 233, 252), Color(255, 138, 190, 246),
+                                      Color(255, 92, 162, 238), Color(255, 178, 224, 254)},
+                            grey[] = {Color(255, 255, 255, 255), Color(255, 242, 242, 242),
+                                      Color(255, 226, 226, 226), Color(255, 252, 252, 252)};
+                const REAL at[] = {0, 0.48f, 0.5f, 1};
+                gel.SetInterpolationColors(i == 0 ? blue : grey, at, 4);
+                w->g->FillPath(&gel, &p);
+                Pen line(i == 0 ? Color(255, 58, 88, 160) : Color(255, 130, 130, 130), std::max(1.0f, s * 0.8f));
+                w->g->DrawPath(&line, &p);
+            } else {
+                const uint32_t a = g_widgetAccent;
+                WFill(*w, it.r.X, it.r.Y, it.r.Width, it.r.Height, it.radius,
+                      i == 0 ? Color(over ? 225 : 255, (BYTE)(a >> 16), (BYTE)(a >> 8), (BYTE)a)
+                             : WTint(over ? 72 : 44));
             }
-            WFill(*w, it.r.X, it.r.Y, it.r.Width, it.r.Height, it.radius, fill);
-            WText(*w, i == 0 ? L"OK" : L"Cancel", it.r.X, it.r.Y, it.r.Width, it.r.Height,
-                  12, FontStyleRegular, i == 0 ? kWWhite.dark : Color(kWWhite), 1);
+            WText(*w, i == 0 ? L"OK" : L"Cancel", it.r.X, it.r.Y, it.r.Width, it.r.Height, 12.5f,
+                  FontStyleRegular,
+                  leo ? Color(255, 20, 20, 24) : i == 0 ? kWWhite.dark : Color(kWWhite), 1);
         }
     }
     return H;
@@ -15172,10 +16298,10 @@ void PopRender() {
     const float s = g_pop.s, P = kShadowPad;
     ClockImage img;
     if (g_pop.kind == kPopMenu) {
-        const float W = 292;
-        const float H = PopMenuLayout(nullptr, W);
+        const float W = PopMenuWidth(s);
+        const float H = PopMenuLayout(nullptr, W), round = MenuNow().round;
         const int pw = (int)std::ceil((W + 2 * P) * s), ph = (int)std::ceil((H + 2 * P) * s);
-        auto bmp = WGlassCanvas(pw, ph, s, {RectF(P, P, W, H)}, 10, 128, 0, true);
+        auto bmp = WGlassCanvas(pw, ph, s, {RectF(P, P, W, H)}, round / StyleRound(), 128, 0, true);
         Graphics g(bmp.get());
         WPaint w = WBegin(&g, s);
         PopMenuLayout(&w, W);
@@ -15194,14 +16320,14 @@ void PopRender() {
                                                   mi.rcMonitor.bottom - img.h));
         }
         ShowWidgetImage(g_pop.hwnd, img, pos);
-        SetGlassOver(kOverPop, pos, s, {RectF(P, P, W, H)}, 10);
+        SetGlassOver(kOverPop, pos, s, {RectF(P, P, W, H)}, round);
         return;
     }
     if (g_pop.kind == kPopConfirm) {
-        const float W = 340;
-        const float H = 156;
+        const float W = PopConfirmWidth();
+        const float H = PopConfirmLayout(nullptr, W), round = g_macStyle == 3 ? 6 : g_macStyle == 2 ? 11 : 24;
         const int pw = (int)std::ceil((W + 2 * P) * s), ph = (int)std::ceil((H + 2 * P) * s);
-        auto bmp = WGlassCanvas(pw, ph, s, {RectF(P, P, W, H)}, 14, 128, 0, true);
+        auto bmp = WGlassCanvas(pw, ph, s, {RectF(P, P, W, H)}, round / StyleRound(), 128, 0, true);
         Graphics g(bmp.get());
         WPaint w = WBegin(&g, s);
         PopConfirmLayout(&w, W);
@@ -15215,7 +16341,7 @@ void PopRender() {
         POINT pos{(mi.rcMonitor.left + mi.rcMonitor.right - img.w) / 2,
                   (mi.rcMonitor.top + mi.rcMonitor.bottom - img.h) / 2};
         ShowWidgetImage(g_pop.hwnd, img, pos);
-        SetGlassOver(kOverPop, pos, s, {RectF(P, P, W, H)}, 14);
+        SetGlassOver(kOverPop, pos, s, {RectF(P, P, W, H)}, round);
         return;
     }
     if (g_pop.kind == kPopCc) {
@@ -15235,7 +16361,7 @@ void PopRender() {
             POINT pos{mi.rcMonitor.right - (int)std::lround(12 * s) + pad - img.w,
                       mi.rcMonitor.top + (int)std::lround(32 * s) - pad};
             ShowWidgetImage(g_pop.hwnd, img, pos);
-            SetGlassOver(kOverPop, pos, s, CcTiles(), kCcU * kCcZoom / 2);
+            SetGlassOver(kOverPop, pos, s, CcGlass(), CcRadius());
         }
         return;
     } else {
@@ -15873,81 +16999,6 @@ void RunWidgetAction(int act) {
         }
     }
 }
-
-// Menu bar menus. Commands go to the app in use with the standard Windows
-// shortcuts, or open Windows features.
-enum MenuCmd : UINT {
-    kCmdNone = 0,
-    kCmdAbout,
-    kCmdStartMenu,
-    kCmdLaunchpad,
-    kCmdSettings,
-    kCmdStore,
-    kCmdForceQuit,
-    kCmdSleep,
-    kCmdRestart,
-    kCmdShutDown,
-    kCmdLock,
-    kCmdLogOut,
-    kCmdExplorer,
-    kCmdHideApp,
-    kCmdQuitApp,
-    kCmdNewWindow,
-    kCmdNewTab,
-    kCmdOpen,
-    kCmdSave,
-    kCmdPrint,
-    kCmdClose,
-    kCmdRecycleBin,
-    kCmdEmptyTrash,
-    kCmdUndo,
-    kCmdRedo,
-    kCmdCut,
-    kCmdCopy,
-    kCmdPaste,
-    kCmdSelectAll,
-    kCmdFind,
-    kCmdEmoji,
-    kCmdZoomIn,
-    kCmdZoomOut,
-    kCmdActualSize,
-    kCmdReload,
-    kCmdFullScreen,
-    kCmdGoDesktop,
-    kCmdGoDocuments,
-    kCmdGoDownloads,
-    kCmdGoHome,
-    kCmdGoThisPC,
-    kCmdMinimize,
-    kCmdZoom,
-    kCmdTileLeft,
-    kCmdTileRight,
-    kCmdShowAll,
-    kCmdShowDesktop,
-    kCmdAppHelp,
-    kCmdSearch,
-    kCmdWindowsHelp,
-    kCmdRecent,
-    kCmdRecentClear,
-    kCmdHideOthers,
-    kCmdShowHidden,
-    kCmdNewFolder,
-    kCmdGetInfo,
-    kCmdToTrash,
-    kCmdAsIcons,
-    kCmdAsList,
-    kCmdGoBack,
-    kCmdGoRecents,
-    kCmdGoApps,
-    kCmdGoPictures,
-    kCmdNewItem,
-    kCmdView1,  // Ctrl+1 to Ctrl+4 in our own apps.
-    kCmdView2,
-    kCmdView3,
-    kCmdView4,
-    kCmdTileFirst = 100,    // + index in kTiles
-    kCmdRecentFirst = 200,  // + index in g_recentMenu
-};
 
 struct TileCmd {
     PCWSTR name;
@@ -18552,8 +19603,12 @@ void NotchRender() {
     NotchPath(body, X, W, H, ear, R, s);
     g.SetCompositingMode(CompositingModeSourceCopy);
     // Closed it's black like the real one; open it has the widgets' glass.
-    SolidBrush fill(Color((BYTE)std::lround(255 + (kGlassA - 255) * ec), (BYTE)(8 * ec),
-                          (BYTE)(8 * ec), (BYTE)(14 * ec)));
+    const GlassTone tone = g_widgetStyle == 2   ? GlassTone{140, 18, 24, 30}
+                           : g_widgetStyle == 3 ? GlassTone{200, 40, 66, 80}
+                           : g_widgetStyle == 1 ? GlassTone{215, 20, 20, 24}
+                                                : GlassTone{kGlassA, 8, 8, 14};
+    SolidBrush fill(Color((BYTE)std::lround(255 + (tone.a - 255) * ec), (BYTE)(tone.r * ec),
+                          (BYTE)(tone.g * ec), (BYTE)(tone.b * ec)));
     g.FillPath(&fill, &body);
     g.SetCompositingMode(CompositingModeSourceOver);
     if (ec > 0.02f) {
@@ -19732,17 +20787,27 @@ void SwRender() {
     if (!g_sw.hwnd || !n) {
         return;
     }
+    const bool leo = g_macStyle == 3;
+    WidgetTheme wt(true, !leo && GlassLight(true));
     const float s = g_sw.s, P = kShadowPad, cell = g_sw.cell, pw = n * cell + 2 * kSwPad;
     const int W = (int)std::ceil((pw + 2 * P) * s), H = (int)std::ceil((kSwH + 2 * P) * s);
     // Less see-through than the widgets: it has to read over any window.
-    auto bmp = WGlassCanvas(W, H, s, {RectF(P, P, pw, kSwH)}, 28, 205);
+    auto bmp = WGlassCanvas(W, H, s, {RectF(P, P, pw, kSwH)}, leo ? 14 / StyleRound() : 28, 205, 0, true);
     Graphics g(bmp.get());
     WPaint w = WBegin(&g, s);
     g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
     for (int i = 0; i < n; i++) {
         auto const& a = g_sw.apps[i];
         const float x = P + kSwPad + i * cell, y = P + kSwPad;
-        if (i == g_sw.sel) {
+        if (i == g_sw.sel && leo) {
+            // Leopard: a white outline.
+            GraphicsPath p;
+            WRounded(p, RectF((x + 3) * s, (y - 1) * s, (cell - 6) * s, (cell - 6) * s), 12 * s);
+            Pen line(Color(255, 255, 255, 255), 3 * s);
+            g.DrawPath(&line, &p);
+        } else if (i == g_sw.sel && g_macStyle == 2) {
+            WFill(w, x, y - 4, cell, cell, 11, LightNow() ? Color(46, 0, 0, 0) : Color(60, 255, 255, 255));
+        } else if (i == g_sw.sel) {
             WGlass(w, x, y - 4, cell, cell, 18, Color(56, 255, 255, 255));
         }
         auto ic = SpotIcon(a.key);
@@ -20616,6 +21681,7 @@ void ClockThreadProc() {
                                     std::pair<WNDPROC, PCWSTR>{PopWndProc, kPopClass},
                                     std::pair<WNDPROC, PCWSTR>{OverWndProc, kOverClass},
                                     std::pair<WNDPROC, PCWSTR>{LockWndProc, kLockClass},
+                                    std::pair<WNDPROC, PCWSTR>{FaceWndProc, kFaceClass},
                                     std::pair<WNDPROC, PCWSTR>{SwWndProc, kSwitchClass}}) {
         WNDCLASSEXW pc{sizeof(pc)};
         pc.lpfnWndProc = proc;
@@ -20634,6 +21700,7 @@ void ClockThreadProc() {
         UnregisterClassW(kPopClass, g_hInst);
         UnregisterClassW(kOverClass, g_hInst);
         UnregisterClassW(kLockClass, g_hInst);
+        UnregisterClassW(kFaceClass, g_hInst);
         UnregisterClassW(kSwitchClass, g_hInst);
         return;
     }
@@ -20770,7 +21837,12 @@ void ClockThreadProc() {
     SwClose();
     UnregisterClassW(kSwitchClass, g_hInst);
     UnregisterClassW(kOverClass, g_hInst);
+    LockFaceIdStop();
+    if (g_lock.notch) {
+        DestroyWindow(g_lock.notch);
+    }
     UnregisterClassW(kLockClass, g_hInst);
+    UnregisterClassW(kFaceClass, g_hInst);
     DestroyNotch();
     CloseSpotlight();
     UnregisterClassW(kSpotClass, g_hInst);
@@ -21418,10 +22490,10 @@ void LightImage(Light const& t, LONG_PTR style, ClockImage* img) {
         at[i] = (t.l[i] + t.r[i]) / 2.0f + W;
     }
     if (t.mac) {
-        // Left like a Mac, in Windows' order: minimize, maximize, close.
-        at[kLtMin] = 19 * s;
-        at[kLtMax] = 39 * s;
-        at[kLtClose] = 59 * s;
+        // Left, in the order of a Mac: close, minimize, zoom.
+        at[kLtClose] = 19 * s;
+        at[kLtMin] = 39 * s;
+        at[kLtMax] = 59 * s;
         // The name in the middle, or after the circles when there's no room.
         WPaint w = WBegin(&g, s);
         Font f(w.text.get(), 12 * s, FontStyleBold, UnitPixel);
@@ -21449,7 +22521,16 @@ void LightImage(Light const& t, LONG_PTR style, ClockImage* img) {
         const bool lit = can[i] && (t.active || t.hover);
         SolidBrush b(lit ? on[i] : off);
         g.FillEllipse(&b, at[i] - d / 2, cy - d / 2, d, d);
-        Pen ring(Color(36, 0, 0, 0), 0.75f * s);
+        if (g_macStyle == 3) {
+            // Leopard: a drop of glass, light above and a glow below.
+            LinearGradientBrush gloss(PointF(0, cy - d / 2 - 1), PointF(0, cy + d / 2 + 1), Color(), Color());
+            const Color c[] = {Color(205, 255, 255, 255), Color(70, 255, 255, 255), Color(0, 255, 255, 255),
+                               Color(120, 255, 255, 255)};
+            const REAL p[] = {0, 0.44f, 0.55f, 1};
+            gloss.SetInterpolationColors(c, p, 4);
+            g.FillEllipse(&gloss, at[i] - d / 2, cy - d / 2, d, d);
+        }
+        Pen ring(Color(g_macStyle == 3 ? 130 : 36, 0, 0, 0), 0.75f * s);
         g.DrawEllipse(&ring, at[i] - d / 2 + 0.4f * s, cy - d / 2 + 0.4f * s, d - 0.8f * s,
                       d - 0.8f * s);
         if (!t.hover || !can[i]) {
@@ -21947,9 +23028,9 @@ LRESULT CALLBACK LightWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto circle = [&] {
         const float x = GET_X_LPARAM(lp) * 96.0f / t->dpi;
         return x >= kLightsW || x < 0 || GET_Y_LPARAM(lp) < 0 || GET_Y_LPARAM(lp) > t->h ? 3
-               : x < 29                                                                   ? kLtMin
-               : x < 49                                                                   ? kLtMax
-                                                                                          : kLtClose;
+               : x < 29                                                                   ? kLtClose
+               : x < 49                                                                   ? kLtMin
+                                                                                          : kLtMax;
     };
     const LONG_PTR st = GetWindowLongPtrW(t->target, GWL_STYLE);
     auto zoom = [&] {

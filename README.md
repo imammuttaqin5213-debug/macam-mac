@@ -1,6 +1,6 @@
 # Macam Mac
 
-A macOS Tahoe style desktop for Windows 11, with 33 Mac style apps, built on [Windhawk](https://windhawk.net).
+A macOS Tahoe style desktop for Windows 11, with 34 Mac style apps, built on [Windhawk](https://windhawk.net).
 
 ![Macam Mac on a laptop](screenshots/hero.jpg)
 
@@ -37,16 +37,18 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 ## Features
 
 - Dock, menu bar, Dynamic Island, Control Center, Spotlight, Launchpad, desktop clock and widgets.
-- 33 apps that work with the real PC: your files, processes, disks, fonts, printers, sound devices and settings.
+- Four looks to choose from in System Settings > Appearance: Golden Gate, Tahoe, Sequoia and Leopard. The dock, menu bar, menus, Control Center, Spotlight, app windows and the boxes of Windows all follow it, together with light or dark and the Default, Dark, Clear or Tinted style.
+- 34 apps that work with the real PC: your files, processes, disks, fonts, printers, sound devices and settings.
 - Weather follows the location of the PC it runs on, and Clock follows its time zone.
-- Music shows covers everywhere and opens YouTube Music inside itself for full songs, with its adverts. The buttons of Music steer it.
+- Music shows covers everywhere. Full songs play on its own page, with YouTube Music, adverts included, as the source of the sound.
+- Face ID opens App Lock with the webcam. The face data stays on the PC. A webcam sees no depth, so a good photo can fool it: it is a convenience, not strong security. The Windows sign-in keeps its password.
 - Open and upload dialogs show Finder.
-- The boxes that Windows shows itself (volume, quick settings, notifications, menus) take the colours of the widgets. The emoji and clipboard panel keeps its own look.
+- The boxes that Windows shows itself (volume, quick settings, notifications, menus) take the colours of the widgets and change with them. The emoji and clipboard panel keeps its own look.
 - App Lock, window buttons on the left, the genie animation and translucent windows.
 
 ![The desktop with Photos and Weather](screenshots/desktop-apps.png)
 
-## The 33 apps
+## The 34 apps
 
 | | | |
 |---|---|---|
@@ -97,7 +99,7 @@ Weather asks Windows for the location. It rounds the coordinates to two decimals
 | Folder | What it holds |
 |---|---|
 | `mods/macos-tahoe-dock.wh.cpp` | The Windhawk mod: Liquid Glass dock, menu bar, notch, Control Center, Spotlight, desktop clock and widgets. Also sent to [windhawk-mods#8465](https://github.com/ramensoftware/windhawk-mods/pull/8465). |
-| `apps/` | The 33 WPF apps. |
+| `apps/` | The 34 WPF apps. |
 | `mods/finder-file-picker.wh.cpp` | The Windhawk mod that shows Finder in open and upload dialogs. |
 | `mods/popup-colors.ps1` | The widget colours for the boxes of Windows, used with two styler mods by m417z from the Windhawk catalog. |
 | `mods/third-party/` | Changes to two catalog mods, MacOS Minimize Animation and Translucent Windows, and the scripts that apply them to the newest official source. |

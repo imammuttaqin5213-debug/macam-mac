@@ -62,6 +62,10 @@ static class App
             if (e.VerticalChange == 0 || e.ExtentHeightChange != 0) { b.Opacity = 0; return; }
             b.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, 0, new Duration(TimeSpan.FromMilliseconds(350))) { BeginTime = TimeSpan.FromMilliseconds(900) }); b.Opacity = 0;
         }));
+        // Leopard marks a chosen row in dark blue: everything on it turns white.
+        Action<ListBoxItem, bool> white = (i, on) => { foreach (var k in new[] { "Text", "Text2", "Accent" }) if (on && !(k == "Accent" && i.Content is Panel && ((Panel)i.Content).Children.OfType<CheckBox>().Any())) i.Resources[k] = Brushes.White; else i.Resources.Remove(k); };
+        EventManager.RegisterClassHandler(typeof(ListBoxItem), ListBoxItem.SelectedEvent, new RoutedEventHandler((s, e) => { var i = (ListBoxItem)s; if (U.Look == 3) i.Dispatcher.BeginInvoke((Action)(() => { if (i.IsSelected && (i.Style == U.Res["SideItem"] || i.Style == U.Res["BlueItem"])) white(i, true); }), DispatcherPriority.Loaded); }));
+        EventManager.RegisterClassHandler(typeof(ListBoxItem), ListBoxItem.UnselectedEvent, new RoutedEventHandler((s, e) => { if (U.Look == 3) white((ListBoxItem)s, false); }));
         app.DispatcherUnhandledException += (s, e) => { Log(e.Exception); e.Handled = true; if (!Testing && Win != null) Win.Tell("Something went wrong", e.Exception.Message); };
         using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml")) U.Res = app.Resources = (ResourceDictionary)XamlReader.Load(s);
         try { Win = make(arg); }
@@ -115,17 +119,17 @@ class MacWin : Window
         var ico = System.IO.Path.Combine(App.Dir, "icons", icon); if (File.Exists(ico)) Icon = BitmapFrame.Create(new Uri(ico));
 
         var all = new CornerRadius(14); var lr = new CornerRadius(14, 0, 0, 14);
-        Frame = U.Dyn(new Border { Margin = new Thickness(Edge), CornerRadius = all }, Border.BackgroundProperty, "Win");
+        Frame = U.Dyn(new Border { Margin = new Thickness(Edge), CornerRadius = all }, Border.BackgroundProperty, "WinTop");
         rim = U.Dyn(new Border { Margin = new Thickness(Edge), CornerRadius = all, BorderThickness = new Thickness(1), IsHitTestVisible = false }, Border.BorderBrushProperty, "Edge");
         var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = one ? new GridLength(1, GridUnitType.Star) : new GridLength(sideW = side) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = one ? new GridLength(0) : new GridLength(1, GridUnitType.Star) }); Frame.Child = g;
         wall.CornerRadius = lr; g.Children.Add(wall); left = U.Dyn(new Border { CornerRadius = lr, BorderThickness = new Thickness(0, 0, 1, 0), Child = LeftSide }, Border.BackgroundProperty, "SideBg"); U.Dyn(left, Border.BorderBrushProperty, "Line"); g.Children.Add(left);
         Grid.SetColumn(RightSide, 1); g.Children.Add(RightSide); g.SizeChanged += (s, e) => Round();
 
         var lights = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(15, 16, 0, 0), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-        // On the left like a Mac, in Windows' order: minimize, zoom, close.
+        // On the left, in the order of a Mac: close, minimize, zoom.
+        lights.Children.Add(Light(0xFF5F57, "M3.3,3.3L8.7,8.7M8.7,3.3L3.3,8.7", "Close", Quit));
         lights.Children.Add(Light(0xFEBC2E, "M2.6,6L9.4,6", "Minimize", () => WindowState = WindowState.Minimized));
         lights.Children.Add(Light(0x28C840, "M2.9,2.9L6.1,2.9L2.9,6.1ZM9.1,9.1L5.9,9.1L9.1,5.9Z", "Zoom", Zoom));
-        lights.Children.Add(Light(0xFF5F57, "M3.3,3.3L8.7,8.7M8.7,3.3L3.3,8.7", "Close", Quit));
         Action<double> signs = o => { foreach (Button b in lights.Children) ((Grid)b.Content).Children[1].Opacity = o; };
         lights.MouseEnter += (s, e) => signs(1); lights.MouseLeave += (s, e) => signs(0);
         var top = topRow = new DockPanel(); top.Children.Add(lights); top.Children.Add(TopBar); DockPanel.SetDock(top, System.Windows.Controls.Dock.Top); LeftSide.Children.Add(top);
@@ -209,7 +213,7 @@ class MacWin : Window
     ImageBrush wallBrush;
     void LoadWall()
     {
-        wallBrush = null; wall.Background = null; int look = Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1); if (light || look == 0 || look == 3 || Reg.Int(Pers, "EnableTransparency", 1) == 0) return;
+        wallBrush = null; wall.Background = null; int look = Model(); if (light || look == 0 || look == 3 || Reg.Int(Pers, "EnableTransparency", 1) == 0) return;
         var pic = global::Win.Thumb(global::Win.WallFile, 240); if (pic == null) return;
         double w = 480, h = Math.Round(480 * SystemParameters.PrimaryScreenHeight / SystemParameters.PrimaryScreenWidth);
         var r = new Rectangle { Width = w + 120, Height = h + 120, Fill = new ImageBrush(pic) { Stretch = Stretch.UniformToFill }, Effect = new BlurEffect { Radius = 34 }, Margin = new Thickness(-60) };
@@ -229,14 +233,16 @@ class MacWin : Window
     // Colors as in the pictures of the real apps, until light or dark is chosen in System Settings > Appearance.
     public static bool Want() { return Reg.Int(@"HKCU\Software\MacamMac", "refLook", 1) != 0 ? !U.RefDark : Reg.Int(Pers, "AppsUseLightTheme", 0) != 0; }
     void Pref(object s, UserPreferenceChangedEventArgs e) { Dispatcher.BeginInvoke((Action)(() => { var l = Want(); if (l != light || e.Category == UserPreferenceCategory.Desktop) Theme(l); })); }
+    // The macOS model; the self-check draws any of them.
+    static int Model() { int m; return App.Testing && int.TryParse(Environment.GetEnvironmentVariable("MACAM_LOOK"), out m) ? m : Math.Max(0, Math.Min(3, Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1))); }
     public void Theme(bool l)
     {
-        int look = Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1); if (look == 3) l = true;   // Leopard was always light.
+        int look = Model(); bool bar = look == 3 && !U.RefDark; if (bar) l = true;   // Leopard was always light.
         light = l; U.Theme(l, U.Own != 0 ? U.Own : (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), Reg.Int(Pers, "EnableTransparency", 1) != 0, look);
-        double r = new[] { 16.0, 20, 11, 6 }[look]; bool island = look == 1 && !one && !U.Flush; Frame.CornerRadius = rim.CornerRadius = new CornerRadius(r); Round();
+        double r = new[] { 16.0, 26, 10, 5 }[look]; bool island = look == 1 && !one; if (!plain) U.Dyn(left, Border.BackgroundProperty, look == 3 ? "SideTop" : "SideBg"); Frame.CornerRadius = rim.CornerRadius = new CornerRadius(r); Round(); topRow.MinHeight = bar && !black ? 58 : 0;   // Leopard: the list starts below the title bar.
         // The wallpaper ends one point inside the edge line, or it shows through as a dark outline.
         if (!one) ((Grid)Frame.Child).ColumnDefinitions[0].Width = new GridLength(sideOff ? 0 : sideW + (island ? 14 : 0));
-        left.CornerRadius = wall.CornerRadius = island ? new CornerRadius(14) : one ? new CornerRadius(r) : new CornerRadius(r, 0, 0, r); left.Margin = wall.Margin = new Thickness(island ? 7 : 0); left.BorderThickness = island ? new Thickness(1) : new Thickness(0, 0, one ? 0 : 1, 0); if (island) wall.Margin = new Thickness(8);
+        left.CornerRadius = wall.CornerRadius = island ? new CornerRadius(19) : one ? new CornerRadius(r) : new CornerRadius(r, 0, 0, r); left.Margin = wall.Margin = new Thickness(island ? 7 : 0); left.BorderThickness = island ? new Thickness(1) : new Thickness(0, 0, one ? 0 : 1, 0); if (island) wall.Margin = new Thickness(8);
         LoadWall();
     }
     public bool IsLight { get { return light; } }
@@ -250,8 +256,9 @@ class MacWin : Window
     static Button Light(uint c, string sign, string name, Action a)
     {
         // A pixel of room round the 14px circle: at 125% and 150% scaling its edge would be cut off.
-        var g = new Grid { Width = 16, Height = 16 }; g.Children.Add(new Ellipse { Fill = U.B(c), Width = 14, Height = 14 });
+        double d = U.Look >= 2 ? 12 : 14; var g = new Grid { Width = 16, Height = 16 }; g.Children.Add(new Ellipse { Fill = U.B(c), Width = d, Height = d });
         g.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse(sign), Stroke = sign.Contains("Z") ? null : U.B(0x280A00, 165), Fill = sign.Contains("Z") ? U.B(0x002800, 165) : null, StrokeThickness = 1.35, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Opacity = 0, Margin = new Thickness(2) });
+        g.Children.Add(U.Dyn(new Ellipse { Width = d, Height = d, StrokeThickness = .8, Stroke = U.B(0, U.Look == 3 ? (byte)120 : (byte)26), IsHitTestVisible = false }, Shape.FillProperty, "Gloss"));
         var b = new Button { Style = (Style)U.Res["Bare"], Content = g, Margin = new Thickness(0, 0, 7, 0) }; AutomationProperties.SetName(b, name); b.Click += (s, e) => a(); return b;
     }
     protected static Button Tool(int glyph, string name, Action a, double size = 13)
@@ -292,7 +299,7 @@ class MacWin : Window
     }
 
     // The sidebar rows of macOS Tahoe: small gray headings, and names behind an accent-colored sign.
-    protected static ListBoxItem SideHead(string h) { return new ListBoxItem { Content = U.T(h, 11, true, "Text2"), IsEnabled = false, Height = 28, Margin = new Thickness(0, 5, 0, 0), VerticalContentAlignment = VerticalAlignment.Bottom }; }
+    protected static ListBoxItem SideHead(string h) { return new ListBoxItem { Content = U.T(U.Look == 3 ? h.ToUpper() : h, 11, true, U.Look == 3 ? "SideCap" : "Text2"), IsEnabled = false, Height = 28, Margin = new Thickness(0, 5, 0, 0), VerticalContentAlignment = VerticalAlignment.Bottom }; }
     protected static ListBoxItem SideRow(int glyph, string name, object tag = null, FrameworkElement end = null)
     {
         var d = new DockPanel(); if (glyph != 0) { var ic = U.Icon(glyph, 15, "Accent"); ic.Width = 20; ic.Margin = new Thickness(0, 0, 8, 0); d.Children.Add(ic); } if (end != null) { DockPanel.SetDock(end, System.Windows.Controls.Dock.Right); d.Children.Add(end); } var t = U.T(name); t.TextTrimming = TextTrimming.CharacterEllipsis; d.Children.Add(t);
@@ -300,7 +307,8 @@ class MacWin : Window
     }
 
     // A pane without the wallpaper shining through.
-    protected void Plain(Brush own = null) { if (own != null) left.Background = own; else U.Dyn(left, Border.BackgroundProperty, "Win"); }
+    bool plain, black;
+    protected void Plain(Brush own = null) { plain = true; if (own != null) { left.Background = own; black = true; topRow.MinHeight = 0; } else U.Dyn(left, Border.BackgroundProperty, "WinTop"); }
 
     double maxW, maxH, minW, minH;   // Kept while the window fills the screen.
     // The one size of a fixed-size app; while it fills the screen, the size to come back to.
@@ -360,7 +368,7 @@ class MacWin : Window
         var s2 = Free(sm, new List<Rect> { sm }, wa); if (Free(sm, new List<Rect>(), wa) != sm.TopLeft || new Rect(s2, sm.Size).IntersectsWith(sm)) { Console.WriteLine("free place"); return false; }
         return true;
     }
-    public bool Zooms()
+    public virtual bool Zooms()
     {
         var scr = new Rect(0, 0, 1536, 960); if (Spot("100,50,900,600", scr) != new Rect(100, 50, 900, 600) || Spot("3000,50,900,600", scr) != null || Spot("100,-300,900,600", scr) != null || Spot("", scr) != null || Spot("a,b,c,d", scr) != null) { Console.WriteLine("kept place"); return false; }
         if (!Places()) return false;
@@ -398,7 +406,7 @@ class MacWin : Window
         if (cancel != null) { var x = U.Btn(cancel, () => { Dismiss(); if (no != null) no(); }); x.Margin = new Thickness(4, 0, 4, 0); g.Children.Add(x); }
         var b = U.Btn(ok, () => { Dismiss(); if (yes != null) yes(); }, true); b.IsDefault = true; b.Margin = new Thickness(4, 0, 4, 0); g.Children.Add(b); p.Children.Add(g);
         var card = U.Dyn(new Border { Width = wide, CornerRadius = new CornerRadius(18), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = p, BorderThickness = new Thickness(1) }, Border.BackgroundProperty, "Menu");
-        U.Dyn(card, Border.BorderBrushProperty, "Edge"); sheet.Children.Clear(); sheet.Children.Add(new Border { Background = U.B(0, 90), CornerRadius = new CornerRadius(14) }); sheet.Children.Add(card); sheet.Visibility = Visibility.Visible; Appear(card, .9, 180); if (Alive) sheet.Children[0].BeginAnimation(OpacityProperty, Run(0, 1, 140));
+        U.Dyn(card, Border.BorderBrushProperty, "Edge"); sheet.Children.Clear(); sheet.Children.Add(new Border { Background = U.B(0, 90), CornerRadius = Frame.CornerRadius }); sheet.Children.Add(card); sheet.Visibility = Visibility.Visible; Appear(card, .9, 180); if (Alive) sheet.Children[0].BeginAnimation(OpacityProperty, Run(0, 1, 140));
         KeyboardNavigation.SetTabNavigation(sheet, KeyboardNavigationMode.Cycle); Dispatcher.BeginInvoke((Action)(() => (extra ?? b).Focus()), DispatcherPriority.Input);
     }
     public void Dismiss() { onCancel = null; sheet.Visibility = Visibility.Collapsed; sheet.Children.Clear(); }

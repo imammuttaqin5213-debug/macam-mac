@@ -50,9 +50,9 @@ class MusicWin : MacWin
         // Over the names the line becomes a slider.
         mid.MouseEnter += (s, e) => { if (qi >= 0 || tv) { seek.Visibility = Visibility.Visible; line.Visibility = Visibility.Hidden; } }; mid.MouseLeave += (s, e) => { if (dragging) return; seek.Visibility = Visibility.Hidden; line.Visibility = Visibility.Visible; };
 
-        var body = new Grid(); body.ColumnDefinitions.Add(new ColumnDefinition()); body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); body.Children.Add(page); Grid.SetColumn(pane, 1); body.Children.Add(pane); body.Children.Add(bar); RightSide.Children.Add(body);
+        var body = new Grid(); body.ColumnDefinitions.Add(new ColumnDefinition()); body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); body.Children.Add(page); if (U.Look == 3) body.Margin = new Thickness(0, 54, 0, 0); Grid.SetColumn(pane, 1); body.Children.Add(pane); body.Children.Add(bar); RightSide.Children.Add(body);
         var fb = SearchBox(find); fb.Margin = new Thickness(28, 12, 28, 6); searchBox = fb; find.TextChanged += (s, e) => { if (view == "Search") Results(); }; Join();
-        p.Volume = volume; p.Ended += () => { if (repeat == 2) { p.Position = 0; p.Play(); } else Step(1, true); }; p.Failed += () => { if (App.Testing || qi < 0) return; by.Text = "Can't play this one"; if (++bad < 4) Step(1, true); else { bad = 0; Icon_(false); } }; p.Toggled += Toggle; p.Skipped += d => Step(d); Closed += (s, e) => p.Stop(); LocationChanged += (s, e) => Lay(); StateChanged += (s, e) => Lay(); LayoutUpdated += (s, e) => Lay();
+        p.Volume = volume; p.Ended += () => { if (repeat == 2) { p.Position = 0; p.Play(); } else Step(1, true); }; p.Failed += () => { if (App.Testing || qi < 0) return; by.Text = "Can't play this one"; if (++bad < 4) Step(1, true); else { bad = 0; Icon_(false); } }; p.Toggled += Toggle; p.Skipped += d => Step(d); Closed += (s, e) => { p.Stop(); if (tube != null) tube.End(); }; LocationChanged += (s, e) => Lay(); StateChanged += (s, e) => Lay(); LayoutUpdated += (s, e) => Lay();
         art.Cursor = Cursors.Hand; art.ToolTip = "Now Playing"; art.MouseLeftButtonUp += (s, e) => { if (tv) Go(Tv, null); else if (qi >= 0) Full(true); }; full = new ContentControl { Focusable = false, Visibility = Visibility.Collapsed }; Grid.SetColumnSpan(full, 2); body.Children.Add(full);
         K.Every(300, Tick_);
         PreviewKeyDown += (s, e) => { bool c = Keyboard.Modifiers == ModifierKeys.Control; if (e.Key == Key.Space && !(Keyboard.FocusedElement is TextBox)) Toggle(); else if (c && e.Key == Key.Right) Step(1); else if (c && e.Key == Key.Left) Step(-1); else if (c && e.Key == Key.F) Go("Search", null); else if (c && e.Key == Key.N) NewList(null); else if (e.Key == Key.Escape && full.Visibility == Visibility.Visible) Full(false); else return; e.Handled = true; };
@@ -62,8 +62,8 @@ class MusicWin : MacWin
     // A file, play: (go on, or start something) or find:words (play the best match), as the dock's widget and voice commands ask.
     protected override void Asked(string arg)
     {
-        if (string.IsNullOrEmpty(arg)) return; if (arg == "play:") { if (qi >= 0) { if (!on) Toggle(); return; } var l = Known().Where(s => plays.ContainsKey(s.File)).OrderByDescending(s => plays[s.File].Last).ToList(); if (l.Count > 0) Start_(l, 0, false); else Ask_(() => Hits.Songs("top:" + Hits.Land), r => { if (r != null) Start_(r, 0, false); }); return; }
-        if (arg.StartsWith("find:")) { var q = arg.Substring(5).Trim(); if (q == "") return; mine = false; Go("Search", null); find.Text = q; var own = all.Where(s => !s.Online && (s.Title + " " + s.Artist).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList(); if (own.Count > 0) Start_(own, 0, false); else Ask_(() => Hits.Songs("find:" + q), r => { if (r != null) Start_(r, 0, false); }); return; }
+        if (string.IsNullOrEmpty(arg)) return; if (arg == "play:") { if (qi >= 0) { if (!on) Toggle(); return; } var l = Known().Where(s => plays.ContainsKey(s.File)).OrderByDescending(s => plays[s.File].Last).ToList(); if (l.Count > 0) Start_(l); else Ask_(() => Hits.Songs("top:" + Hits.Land), r => { if (r != null) Start_(r); }); return; }
+        if (arg.StartsWith("find:")) { var q = arg.Substring(5).Trim(); if (q == "") return; mine = false; Go("Search", null); find.Text = q; var own = all.Where(s => !s.Online && (s.Title + " " + s.Artist).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList(); if (own.Count > 0) Start_(own); else Ask_(() => Hits.Songs("find:" + q), r => { if (r != null) Start_(r); }); return; }
         if (File.Exists(arg)) { queue = new List<Song> { Read(arg) }; Play(0); }
     }
 
@@ -485,7 +485,7 @@ class MusicWin : MacWin
     }
 
     // ---- YouTube Music: whole songs of famous artists ----
-    const string Tv = "YouTube Music"; Tube tube; bool tv, noTube; string tubeSong = ""; Border hole;
+    const string Tv = "YouTube Music"; Tube tube; bool tv, noTube; int lost; string tubeSong = ""; Border hole;
     bool Tuned()
     {
         if (tube != null) return true; if (noTube || App.Testing) return false;
@@ -493,16 +493,16 @@ class MusicWin : MacWin
     }
     // By itself, so that a missing library is noticed in Tuned.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    Tube NewTube() { var t = new Tube(this, Path.Combine(Store.Dir, "youtube-music")); t.Changed += Heard; t.Failed += m => { noTube = true; tube = null; tv = false; App.Log(new Exception("web view: " + m)); if (view == Tv) Draw(); }; return t; }
+    Tube NewTube() { var t = new Tube(this, Path.Combine(Store.Dir, "youtube-music")); t.Changed += Heard; t.Ended += () => { if (repeat == 2) Play(qi); else Step(1, true); }; t.Missing += Near_; t.Failed += m => { noTube = ++lost > 2; tube = null; tv = false; t.End(); if (p.Far != null) { p.Far = null; Near_(); } App.Log(new Exception("web view: " + m)); if (view == Tv) Draw(); }; return t; }
     FrameworkElement TubePage()
     {
-        bool had = tube != null; if (!Tuned()) return Nothing(Tv, "YouTube Music needs the Microsoft Edge WebView2 Runtime.\n\nInstall it from Microsoft, then open Music again."); if (!had && tubeAsk == null) tube.Go(Tube.Site); tubeAsk = null;
-        var d = new DockPanel(); var h = U.T("Choose a song: it plays in full, and the buttons below steer it.", 12, false, "Text2"); h.Margin = new Thickness(28, 18, 28, 12); DockPanel.SetDock(h, System.Windows.Controls.Dock.Top); d.Children.Add(h);
+        bool had = tube != null; if (!Tuned()) return Nothing(Tv, "YouTube Music needs the Microsoft Edge WebView2 Runtime.\n\nInstall it from Microsoft, then open Music again."); if (!had) tube.Go(Tube.Site);
+        var d = new DockPanel(); var h = U.T("Songs you play in Music sound through here. You can also choose one yourself.", 12, false, "Text2"); h.Margin = new Thickness(28, 18, 28, 12); DockPanel.SetDock(h, System.Windows.Controls.Dock.Top); d.Children.Add(h);
         hole = new Border { Background = Brushes.Black, Margin = new Thickness(1, 0, 1, 80) }; d.Children.Add(hole); return d;
     }
-    string tubeAsk;
-    // The whole song of a catalog song: its results on YouTube Music.
-    bool Whole(Song s) { if (!s.Online || s.Free || s.Live || s.Movie || !Tuned()) return false; if (on && !tv) { p.Pause(); Icon_(false); } tubeAsk = s.Title + " " + s.Artist; tube.Find(tubeAsk); Go(Tv, null); return true; }
+    // Songs of the catalog sound in full through YouTube Music while our own page stays; the 30 seconds of the catalog when it isn't there.
+    bool Whole(Song s) { return s.Online && !s.Free && !s.Live && !s.Movie && Tuned(); }
+    void Near_() { if (qi < 0 || tv) return; var s = queue[qi]; bool go = on; p.Open(s, () => Bytes(s)); if (go) p.Play(); by.Text = s.Artist + " \u2014 Preview"; }
     void Lay()
     {
         if (tube == null) return; if (hole == null || !hole.IsVisible || WindowState == WindowState.Minimized || !IsVisible || Asking || full.Visibility == Visibility.Visible || hole.ActualWidth < 50 || hole.ActualHeight < 50) { tube.Place(null); return; }
@@ -511,9 +511,9 @@ class MusicWin : MacWin
     // What the site plays shows in our player. Playing there makes it the source; our own songs take over when one is started.
     void Heard()
     {
-        if (!tv) { if (tube.Paused) return; if (on) p.Pause(); p.Stop(); tv = true; tubeSong = ""; tube.Volume(volume); }
-        var key = tube.Title + "|" + tube.Artist; if (key != tubeSong) { tubeSong = key; playing.Text = tube.Title; by.Text = tube.Artist + (tube.Album == "" ? "" : " \u2014 " + tube.Album); Title = tube.Title + " - Music"; star.Visibility = Visibility.Collapsed; Cover(art, new Song { File = Tube.Site, Title = tube.Title, Artist = tube.Artist, Album = tube.Album, Pic = tube.Pic }, 32); tube.Volume(volume); }
-        if (on == tube.Paused) Icon_(!tube.Paused); double all_ = Math.Max(1, tube.Length); done.Width = Math.Max(0, ((FrameworkElement)done.Parent).ActualWidth * Math.Min(1, tube.Position / all_)); if (!dragging) { seek.Maximum = all_; seek.Value = tube.Position; seek.ToolTip = Files.Time(TimeSpan.FromSeconds(tube.Position)) + " / " + Files.Time(TimeSpan.FromSeconds(all_)); }
+        if (!tv) { if (tube.Paused) return; p.Far = null; p.Stop(); tv = true; tubeSong = ""; tube.Volume(volume); }
+        var key = tube.Title + "|" + tube.Artist; if (key != tubeSong) { tubeSong = key; playing.Text = tube.Title; by.Text = tube.Artist + (tube.Album == "" ? "" : " \u2014 " + tube.Album); Title = tube.Title + " - Music"; star.Visibility = Visibility.Collapsed; var now = new Song { File = Tube.Site, Title = tube.Title, Artist = tube.Artist, Album = tube.Album, Pic = tube.Pic }; Cover(art, now, 32); p.Show(now, () => Bytes(now)); p.State(!tube.Paused); tube.Volume(volume); }
+        if (on == tube.Paused) { Icon_(!tube.Paused); p.State(on); } double all_ = Math.Max(1, tube.Length); done.Width = Math.Max(0, ((FrameworkElement)done.Parent).ActualWidth * Math.Min(1, tube.Position / all_)); if (!dragging) { seek.Maximum = all_; seek.Value = tube.Position; seek.ToolTip = Files.Time(TimeSpan.FromSeconds(tube.Position)) + " / " + Files.Time(TimeSpan.FromSeconds(all_)); }
     }
     void Jump(double to) { if (tv) tube.Seek(to); else p.Position = to; }
 
@@ -521,13 +521,12 @@ class MusicWin : MacWin
     void Fav(Song s) { if (!favs.Remove(s.File)) favs.Add(s.File); Remember(new[] { s }); Store.Write("music-favorites.txt", favs.Select(f => new[] { f })); if (view == "Favorite Songs") Draw(); else Mark(); Star(); }
     void Mark() { if (list != null) list.Items.Refresh(); }
     void Star() { star.Visibility = qi >= 0 && favs.Contains(queue[qi].File) ? Visibility.Visible : Visibility.Collapsed; }
-    // tap: the person chose the song here, so its whole version may be looked up. What starts by itself stays on our pages.
-    void Start_(List<Song> s, int at = 0, bool tap = true) { if (s.Count == 0 || (tap && Whole(s[Math.Max(0, at)]))) return; queue = s.ToList(); Play(Math.Max(0, at)); }
+    void Start_(List<Song> s, int at = 0) { if (s.Count == 0) return; queue = s.ToList(); Play(Math.Max(0, at)); }
     void Mixed(List<Song> s) { Start_(s.OrderBy(x => rnd.Next()).ToList()); }
     void Later_(List<Song> s, bool next) { if (qi < 0) { Start_(s); return; } queue.InsertRange(next ? qi + 1 : queue.Count, s); Panes(); }
     void Play(int i)
     {
-        if (i < 0 || i >= queue.Count) return; qi = i; if (tv) { tv = false; tube.Pause(); } var s = queue[i]; p.Volume = blend ? 0 : volume; try { p.Open(s, () => Bytes(s)); } catch (Exception e) { if (!(e is FileNotFoundException) && !(e is UnauthorizedAccessException) && !(e is System.Runtime.InteropServices.COMException)) throw; if (++bad < 4) Step(1, true); else { bad = 0; Icon_(false); } return; } p.Play(); Icon_(true); Remember(new[] { s }); playing.Text = s.Title; by.Text = s.Artist + " \u2014 " + s.Album; Title = s.Title + " - Music"; done.Width = 0; Cover(art, s, 32); Star(); Mark(); Panes();
+        if (i < 0 || i >= queue.Count) return; qi = i; if (tv) { tv = false; tube.Pause(); } var s = queue[i]; p.Volume = blend ? 0 : volume; try { p.Open(s, () => Bytes(s), Whole(s) ? tube : null); } catch (Exception e) { if (!(e is FileNotFoundException) && !(e is UnauthorizedAccessException) && !(e is System.Runtime.InteropServices.COMException)) throw; if (++bad < 4) Step(1, true); else { bad = 0; Icon_(false); } return; } p.Play(); Icon_(true); Remember(new[] { s }); playing.Text = s.Title; by.Text = s.Artist + " \u2014 " + s.Album; Title = s.Title + " - Music"; done.Width = 0; Cover(art, s, 32); Star(); Mark(); Panes();
         Play_ n; if (!plays.TryGetValue(s.File, out n)) plays[s.File] = n = new Play_(); n.Count++; n.Last = DateTime.Now; Store.Write("music-plays.txt", plays.Select(x => new[] { x.Key, x.Value.Count.ToString(), Store.D(x.Value.Last) }));
     }
     static byte[] Bytes(Song s) { var i = Pic_(s, 300); if (i == null) return null; var e = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 90 }; e.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(i)); using (var m = new MemoryStream()) { e.Save(m); return m.ToArray(); } }
@@ -537,7 +536,7 @@ class MusicWin : MacWin
         var s = queue[qi]; var had = new HashSet<string>(queue.Select(x => x.File)); Action<List<Song>> go = r => { if (r == null || qi < 0 || qi != queue.Count - 1) { Icon_(false); return; } var l = r.Where(x => !had.Contains(x.File)).OrderBy(x => rnd.Next()).Take(20).ToList(); if (l.Count == 0) { Icon_(false); return; } queue.AddRange(l); Play(qi + 1); };
         if (s.Online) Ask_(() => { var l = Hits.Songs(s.Free ? "free:" + s.Album : s.ArtistId != "" ? "artist:" + s.ArtistId : "find:" + s.Artist); return l.Count(x => !had.Contains(x.File)) > 2 ? l : Hits.Songs(s.Free ? "free:" : "top:" + Hits.Land); }, go); else go(all.Where(x => !x.Online && x.Artist == s.Artist).Concat(all.Where(x => !x.Online)).ToList());
     }
-    void Toggle() { if (tv) { tube.Toggle(); return; } if (qi < 0) { var s = list == null ? null : list.SelectedItem as Song; var from = list != null ? list.Items.OfType<Song>().ToList() : all; if (from.Count == 0) Asked("play:"); else Start_(from, s == null ? 0 : from.IndexOf(s), false); return; } if (on) p.Pause(); else p.Play(); Icon_(!on); }
+    void Toggle() { if (tv) { tube.Toggle(); return; } if (qi < 0) { var s = list == null ? null : list.SelectedItem as Song; var from = list != null ? list.Items.OfType<Song>().ToList() : all; if (from.Count == 0) Asked("play:"); else Start_(from, s == null ? 0 : from.IndexOf(s)); return; } if (on) p.Pause(); else p.Play(); Icon_(!on); }
     void Icon_(bool now) { on = now; ((TextBlock)play.Content).Text = ((char)(now ? 0xE769 : 0xE768)).ToString(); }
     void Step(int d, bool auto = false)
     {
@@ -546,8 +545,8 @@ class MusicWin : MacWin
     }
     void Tick_()
     {
-        Lay(); if (tv || qi < 0) return; if (p.Position > 1) bad = 0; if (p.Length <= 0) { if (blend && on) p.Volume = volume; if (wide != null || spent != null) { if (spent != null) spent.Text = Files.Time(TimeSpan.FromSeconds(p.Position)); } return; } double all_ = Math.Max(1, p.Length), now = p.Position; p.Tell(); if (wide != null && !dragging) { wide.Maximum = all_; wide.Value = now; spent.Text = Files.Time(TimeSpan.FromSeconds(now)); left_.Text = "-" + Files.Time(TimeSpan.FromSeconds(Math.Max(0, all_ - now))); } done.Width = Math.Max(0, ((FrameworkElement)done.Parent).ActualWidth * Math.Min(1, now / all_)); if (!dragging) { seek.Maximum = all_; seek.Value = now; seek.ToolTip = Files.Time(TimeSpan.FromSeconds(now)) + " / " + Files.Time(TimeSpan.FromSeconds(all_)); }
-        if (blend && on) p.Volume = volume * Math.Max(0, Math.Min(1, Math.Min(now / 3, (all_ - now) / 3))); else if (Math.Abs(p.Volume - volume) > .01) p.Volume = volume;
+        Lay(); if (tv || qi < 0) return; if (p.Far != null) { var s = queue[qi]; var t = tube.Busy ? "Loading\u2026" : tube.Advert ? "Advertisement on YouTube Music" : s.Artist + " \u2014 " + s.Album; if (by.Text != t) by.Text = t; if (!tube.Busy && tube.Settled && on == tube.Paused) { Icon_(!tube.Paused); p.State(on); } } if (p.Position > 1) bad = 0; if (p.Length <= 0) { if (blend && on) p.Volume = volume; if (wide != null || spent != null) { if (spent != null) spent.Text = Files.Time(TimeSpan.FromSeconds(p.Position)); } return; } double all_ = Math.Max(1, p.Length), now = p.Position; p.Tell(); if (wide != null && !dragging) { wide.Maximum = all_; wide.Value = now; spent.Text = Files.Time(TimeSpan.FromSeconds(now)); left_.Text = "-" + Files.Time(TimeSpan.FromSeconds(Math.Max(0, all_ - now))); } done.Width = Math.Max(0, ((FrameworkElement)done.Parent).ActualWidth * Math.Min(1, now / all_)); if (!dragging) { seek.Maximum = all_; seek.Value = now; seek.ToolTip = Files.Time(TimeSpan.FromSeconds(now)) + " / " + Files.Time(TimeSpan.FromSeconds(all_)); }
+        if (blend && on && p.Far == null) p.Volume = volume * Math.Max(0, Math.Min(1, Math.Min(now / 3, (all_ - now) / 3))); else if (Math.Abs(p.Volume - volume) > .01) p.Volume = volume;
         if (sung != null) { var cur = sung.LastOrDefault(x => x.Key <= now + .2).Value; foreach (var x in sung) { bool lit = x.Value == cur; if (lit != "lit".Equals(x.Value.Tag)) { x.Value.Tag = lit ? "lit" : null; x.Value.SetResourceReference(TextBlock.ForegroundProperty, lit ? "Text" : "Text2"); if (lit) x.Value.BringIntoView(); } } }
     }
     void Lit()
