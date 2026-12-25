@@ -68,6 +68,8 @@ static class App
         EventManager.RegisterClassHandler(typeof(ListBoxItem), ListBoxItem.UnselectedEvent, new RoutedEventHandler((s, e) => { if (U.Look == 3) white((ListBoxItem)s, false); }));
         app.DispatcherUnhandledException += (s, e) => { Log(e.Exception); e.Handled = true; if (!Testing && Win != null) Win.Tell("Something went wrong", e.Exception.Message); };
         using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml")) U.Res = app.Resources = (ResourceDictionary)XamlReader.Load(s);
+        // Until Run, nothing brings an await back to this thread: Music, opened with a song to play, went on elsewhere and stopped.
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
         try { Win = make(arg); }
         catch (Exception e) { Log(e); if (!Testing) MessageBox.Show(e.Message, name); return 1; }
         if (Testing) { Directory.CreateDirectory(dir); Win.Dispatcher.BeginInvoke((Action)(() => { Out = dir; try { shots(dir); if (!Win.Zooms()) Log(new Exception("zoom")); } catch (Exception e) { Log(e); } Console.WriteLine("errors " + Errors); Win.Close(); }), DispatcherPriority.ApplicationIdle); }

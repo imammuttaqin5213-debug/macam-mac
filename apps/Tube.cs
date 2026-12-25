@@ -64,7 +64,11 @@ window.__n=(window.__n||0)+1;if(top<(a[3]?8:7)&&window.__n<6)return 0;if(top<5)r
         catch (Exception e) { Failed(e.Message); }
     }
     // The site's own processes stop with it, so that the next start finds its folder free.
-    public void End() { clock.Stop(); web.Dispose(); host.Close(); }
+    public void End()
+    {
+        clock.Stop(); try { web.Dispose(); } catch (Exception e) { if (!(e is InvalidOperationException) && !(e is InvalidCastException) && !(e is System.Runtime.InteropServices.COMException)) throw; App.Log(e); }   // A view that never started.
+        host.Close();
+    }
     public void Go(string url) { want = url; if (ready) web.CoreWebView2.Navigate(url); }
     public void Find(string words) { Go(Site + "search?q=" + Uri.EscapeDataString(words)); }
 
