@@ -1,4 +1,4 @@
-// Finds a face and tells whether it is a known one, with Windows' own machine learning and two models of the OpenCV Zoo:
+﻿// Finds a face and tells whether it is a known one, with Windows' own machine learning and two models of the OpenCV Zoo:
 // YuNet (the place of the eyes, nose and mouth) and SFace (128 numbers that are alike for the same person). All on this PC.
 using System;
 using System.Collections.Generic;
@@ -24,6 +24,8 @@ class FaceEngine
     {
         var d = new LearningModelDevice(LearningModelDeviceKind.Cpu); find = new LearningModelSession(LearningModel.LoadFromFilePath(Path.Combine(dir, "yunet.onnx")), d); know = new LearningModelSession(LearningModel.LoadFromFilePath(Path.Combine(dir, "sface.onnx")), d);
     }
+    // The first use of a model is slow: this gets it over with.
+    public void Warm() { var px = new byte[160 * 160 * 4]; Find(px, 160, 160); Know(px, 160, 160, new Face { P = (double[])Spot.Clone() }); }
     // The largest face in a BGRA picture, or null.
     public Face Find(byte[] px, int w, int h)
     {

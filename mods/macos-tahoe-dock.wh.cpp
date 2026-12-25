@@ -553,6 +553,7 @@ std::atomic<int> g_boostShowVol{-1};
 std::atomic<bool> g_boostShowMute{false};
 // The open notch panel covers the desktop clock and the search field.
 std::atomic<bool> g_notchCovers{false};
+std::atomic<bool> g_deskLocked{false};  // Only a known face or the password goes on.
 
 void SaveWidgetPrefs() {
     WCHAR b[160];
@@ -682,10 +683,6 @@ bool GlassLight(bool) {
     return g_macStyle == 3 || g_widgetLight;  // Leopard was always light.
 }
 GlassTone GlassPalette(bool light, bool over) {
-    auto mix = [](uint32_t c, double k, int r, int g, int b, BYTE a) {
-        auto one = [&](int v, int shift) { return (BYTE)std::lround(v * (1 - k) + (c >> shift & 255) * k); };
-        return GlassTone{a, one(r, 16), one(g, 8), one(b, 0)};
-    };
     if (g_widgetStyle == 3) {
         // Tinted: a slate-blue glass, the desktop still showing through.
         return light ? GlassTone{190, 214, 228, 236} : GlassTone{176, 52, 82, 98};
@@ -702,7 +699,7 @@ GlassTone GlassPalette(bool light, bool over) {
         return GlassTone{(BYTE)(g_macStyle == 2 ? 168 : g_macStyle == 1 ? 132 : 150), 246, 247, 250};  // Over a blurred backdrop.
     }
     if (light) {
-        return mix(g_wallHue, 0.10, 250, 250, 252, 226);  // White with a breath of the wallpaper.
+        return GlassTone{242, 252, 252, 253};  // White, whatever the wallpaper.
     }
     if (g_macStyle == 0 && g_widgetStyle != 1) {
         return GlassTone{(BYTE)(over ? 118 : 170), 28, 26, 32};  // Golden Gate: even, a little lighter.
@@ -711,7 +708,7 @@ GlassTone GlassPalette(bool light, bool over) {
         return GlassTone{(BYTE)(over ? 172 : 214), 40, 40, 44};  // Sequoia: frosted grey.
     }
     // Dark: deep but still glass, so the rim and sheen keep it glossy rather than matte.
-    return g_widgetStyle == 1 ? GlassTone{200, 20, 20, 24} : GlassTone{(BYTE)(over ? 72 : 128), 12, 18, 30};
+    return g_widgetStyle == 1 ? GlassTone{200, 20, 20, 24} : over ? GlassTone{72, 12, 18, 30} : GlassTone{175, 8, 8, 14};
 }
 
 // Panels over windows that show those windows blurred through the glass.
@@ -11247,6 +11244,9 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void OpenSpotlight() {
+    if (g_deskLocked) {
+        return;
+    }
     if (g_spot.hwnd) {
         SetForegroundWindow(g_spot.hwnd);
         return;
@@ -12452,6 +12452,9 @@ LRESULT CALLBACK OverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void OpenOverlay(int mode) {
+    if (g_deskLocked) {
+        return;
+    }
     if (g_over.hwnd) {
         int was = g_over.mode;
         CloseOverlay();
@@ -12605,7 +12608,7 @@ void LockLog(PCWSTR fmt, ...) {
 #endif
 
 constexpr UINT_PTR kLockAnimTimer = 1, kLockCheckTimer = 2, kLockFocusTimer = 3,
-                   kLockFaceTimer = 4;
+                   kLockFaceTimer = 4, kLockGuardTimer = 5;
 
 // "\Device\HarddiskVolume3\..." to "C:\...".
 std::wstring DosPathOf(std::wstring const& nt) {
@@ -12906,10 +12909,23 @@ std::wstring LockKeyOf(HWND hwnd, std::wstring* exeOut = nullptr, DWORD* pidOut 
     return low;
 }
 
-void LockCapture() {
+void LockCapture(bool desk) {
     const int W = g_lock.mon.right - g_lock.mon.left, H = g_lock.mon.bottom - g_lock.mon.top;
     // Very small: drawn full size, nothing of the app can be read.
     const int sw = std::max(1, W / 48), sh = std::max(1, H / 48);
+    wchar_t wall[MAX_PATH] = L"";
+    if (desk && SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, wall, 0) && *wall) {
+        // The desktop's lock comes up behind Windows' own too, where the screen can't be read.
+        Gdiplus::Bitmap full(wall);
+        auto small = std::make_unique<Gdiplus::Bitmap>(sw, sh, PixelFormat32bppPARGB);
+        Gdiplus::Graphics g(small.get());
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
+        if (full.GetLastStatus() == Gdiplus::Ok &&
+            g.DrawImage(&full, 0, 0, sw, sh) == Gdiplus::Ok) {
+            g_lock.bg = std::move(small);
+            return;
+        }
+    }
     HDC screen = GetDC(nullptr);
     HDC mem = CreateCompatibleDC(screen);
     HBITMAP hb = CreateCompatibleBitmap(screen, sw, sh);
@@ -12935,11 +12951,13 @@ Gdiplus::RectF LockEyeRect() {
 }
 
 // The desktop itself is locked too, once a face was taught: after signing in, unlocking
-// or waking up it opens with Face ID or App Lock's password. Cancel goes to Windows'
-// own lock, whose password then is enough, so nobody is ever locked out.
+// or waking up. Only Face ID or App Lock's password opens it; there is no Cancel. Signing
+// out (Ctrl+Alt+Del, which belongs to Windows) is what is left when the password is forgotten.
 const wchar_t kDeskKey[] = L"desktop";
-bool g_deskCancel = false;   // Windows' lock was asked for by Cancel.
-bool g_winLocked = false;
+bool g_winLocked = false, g_asleep = false;
+[[clang::no_destroy]] std::vector<HWND> g_deskCovers;  // Black, over the other screens.
+[[clang::no_destroy]] std::vector<RECT> g_deskScreens;
+extern std::atomic<HWND> g_bootWnd;
 bool DeskLocked() { return g_lock.hwnd && g_lock.key == kDeskKey; }
 
 // Whether this sign-in passed already. The key is gone after signing out, so only
@@ -12964,7 +12982,7 @@ bool DeskPassed(int set = -1) {
 Gdiplus::RectF LockCancelRect() {
     auto f = LockField();
     if (g_lock.key == kDeskKey) {
-        return Gdiplus::RectF(f.X + 20, f.Y + 78, 240, 30);
+        return Gdiplus::RectF();
     }
     return Gdiplus::RectF(f.X + 70, f.Y + 78, 140, 30);
 }
@@ -13157,7 +13175,11 @@ bool FaceTaught() {
 
 void LockFaceIdStart() {
     LockFaceIdStop();
-    if (!g_lock.hwnd || GetTickCount64() < g_lock.waitUntil || !FaceTaught()) {
+    if (!g_lock.hwnd || g_winLocked || g_asleep || GetTickCount64() < g_lock.waitUntil ||
+        !FaceTaught()) {
+        if (g_lock.hwnd) {
+            KillTimer(g_lock.hwnd, kLockFaceTimer);
+        }
         g_lock.face = 0;
         FaceNotchEnd();
         return;
@@ -13349,9 +13371,10 @@ void LockPaint(HDC dc) {
     if (g_lock.hoverCancel) {
         WGlass(w, c.X, c.Y, c.Width, c.Height, c.Height / 2, Color(40, 255, 255, 255));
     }
-    WText(w, g_lock.key == kDeskKey ? Tr(L"Use Windows password", L"Pakai kata sandi Windows")
-                                    : Tr(L"Cancel", L"Batal"),
-          c.X, c.Y, c.Width, c.Height, 11, FontStyleRegular, kWDim, 1);
+    if (g_lock.key != kDeskKey) {
+        WText(w, Tr(L"Cancel", L"Batal"), c.X, c.Y, c.Width, c.Height, 11, FontStyleRegular,
+              kWDim, 1);
+    }
     Graphics out(dc);
     out.SetCompositingMode(CompositingModeSourceCopy);
     out.DrawImage(&buf, 0, 0);
@@ -13402,14 +13425,22 @@ void CALLBACK LockQuitCheck(HWND, UINT, UINT_PTR id, DWORD) {
     g_lockQuitKey.clear();
 }
 
+void DeskUncover() {
+    g_deskLocked = false;
+    for (HWND c : g_deskCovers) {
+        DestroyWindow(c);
+    }
+    g_deskCovers.clear();
+    g_deskScreens.clear();
+}
+
 void LockClose(bool unlocked, bool quit = false) {
     LockLog(L"close unlocked=%d hwnd=%p", unlocked, g_lock.hwnd);
     if (!g_lock.hwnd) {
         return;
     }
     const bool desk = g_lock.key == kDeskKey;
-    if (desk && !unlocked && !g_winLocked) {
-        g_deskCancel = LockWorkStation();  // Stays until Windows is locked.
+    if (desk && !unlocked) {
         return;
     }
     HWND h = g_lock.hwnd;
@@ -13423,9 +13454,8 @@ void LockClose(bool unlocked, bool quit = false) {
     g_lock.typed.clear();
     g_lock.reveal = false;
     if (desk) {
-        if (unlocked) {
-            DeskPassed(1);
-        }
+        DeskPassed(1);
+        DeskUncover();
         DestroyWindow(h);
     } else if (unlocked) {
         const ULONGLONG now = GetTickCount64();
@@ -13491,7 +13521,73 @@ void LockSubmit() {
 
 void LockTakeFocus();
 
+// Every moment while the desktop is locked: each screen is covered (one may have been
+// plugged in), and nothing stays in front of the lock or keeps the keyboard.
+void DeskGuard() {
+    if (g_winLocked) {
+        return;
+    }
+    std::vector<RECT> now;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT r, LPARAM lp) -> BOOL {
+        auto& v = *(std::vector<RECT>*)lp;
+        v.insert(m == PrimaryMonitor() ? v.begin() : v.end(), *r);
+        return TRUE;
+    }, (LPARAM)&now);
+    const bool changed = !std::equal(now.begin(), now.end(), g_deskScreens.begin(),
+                                     g_deskScreens.end(), [](RECT const& a, RECT const& b) {
+                                         return EqualRect(&a, &b) != FALSE;
+                                     });
+    if (changed && !now.empty()) {
+        for (HWND c : g_deskCovers) {
+            DestroyWindow(c);
+        }
+        g_deskCovers.clear();
+        g_deskScreens = now;
+        for (size_t i = 1; i < now.size(); i++) {
+            const RECT& r = now[i];
+            if (HWND c = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                                         kLockClass, L"", WS_POPUP, r.left, r.top,
+                                         r.right - r.left, r.bottom - r.top, nullptr, nullptr,
+                                         g_hInst, nullptr)) {
+                g_deskCovers.push_back(c);
+            }
+        }
+        if (!EqualRect(&g_lock.mon, &now[0])) {
+            g_lock.mon = now[0];
+            g_lock.s = PrimaryDpi() / 96.0f;
+            SetWindowPos(g_lock.hwnd, nullptr, now[0].left, now[0].top,
+                         now[0].right - now[0].left, now[0].bottom - now[0].top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            InvalidateRect(g_lock.hwnd, nullptr, FALSE);
+        }
+    }
+    const UINT f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
+    if (!g_bootWnd) {  // The startup screen lies over it and goes by itself.
+        HWND above = HWND_TOPMOST;
+        if (g_lock.notch) {
+            SetWindowPos(g_lock.notch, HWND_TOPMOST, 0, 0, 0, 0, f);
+            above = g_lock.notch;
+        }
+        if (IsIconic(g_lock.hwnd)) {
+            ShowWindow(g_lock.hwnd, SW_RESTORE);
+        }
+        const RECT& m = g_lock.mon;  // Another program may have moved it.
+        SetWindowPos(g_lock.hwnd, above, m.left, m.top, m.right - m.left, m.bottom - m.top,
+                     f & ~(SWP_NOMOVE | SWP_NOSIZE));
+        for (HWND c : g_deskCovers) {
+            SetWindowPos(c, HWND_TOPMOST, 0, 0, 0, 0, f);
+        }
+    }
+    if (GetForegroundWindow() != g_lock.hwnd) {
+        LockTakeFocus();
+    }
+}
+
 LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (hwnd != g_lock.hwnd && g_deskLocked &&
+        (msg == WM_CLOSE || (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST))) {
+        return 0;  // Another screen's cover.
+    }
     switch (msg) {
         case WM_ERASEBKGND:
             return 1;
@@ -13500,6 +13596,8 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             HDC dc = BeginPaint(hwnd, &ps);
             if (hwnd == g_lock.hwnd) {
                 LockPaint(dc);
+            } else {
+                FillRect(dc, &ps.rcPaint, (HBRUSH)GetStockObject(BLACK_BRUSH));
             }
             EndPaint(hwnd, &ps);
             return 0;
@@ -13536,12 +13634,23 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_KEYDOWN:
         case WM_KEYUP:
             if (wp == VK_ESCAPE && msg == WM_KEYDOWN) {
+                if (DeskLocked()) {
+                    SecureZeroMemory(g_lock.typed.data(), g_lock.typed.size() * sizeof(wchar_t));
+                    g_lock.typed.clear();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
                 LockClose(false, true);
             } else if (wp == VK_CAPITAL) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         case WM_TIMER:
+            if (wp == kLockGuardTimer) {
+                if (DeskLocked()) {
+                    DeskGuard();
+                }
+                return 0;
+            }
             if (wp == kLockFocusTimer) {
                 KillTimer(hwnd, kLockFocusTimer);
                 if (hwnd != g_lock.hwnd) {
@@ -14008,7 +14117,9 @@ void LockShow(HWND target, std::wstring const& key, std::wstring const& exe, DWO
     g_lock.typed.clear();
     g_lock.wrong = false;
     g_lock.hoverGo = g_lock.hoverCancel = false;
-    LockCapture();
+    if (key != kDeskKey) {
+        LockCapture(false);
+    }
     const int W = mi.rcMonitor.right - mi.rcMonitor.left,
               H = mi.rcMonitor.bottom - mi.rcMonitor.top;
     g_lock.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kLockClass, L"App Lock",
@@ -14024,6 +14135,13 @@ void LockShow(HWND target, std::wstring const& key, std::wstring const& exe, DWO
     ShowWindow(g_lock.hwnd, SW_SHOW);
     LockTakeFocus();
     g_lock.unlocking = false;
+    if (key == kDeskKey) {
+        g_deskLocked = true;
+        SetTimer(g_lock.hwnd, kLockGuardTimer, 150, nullptr);
+        UpdateWindow(g_lock.hwnd);  // At once, while the rest of the desktop still starts.
+        DeskGuard();
+        LockCapture(true);  // The backdrop follows; reading the wallpaper takes a moment.
+    }
     if (GetTickCount64() < g_lock.waitUntil) {
         SetTimer(g_lock.hwnd, kLockAnimTimer, 250, nullptr);
     }
@@ -14032,7 +14150,13 @@ void LockShow(HWND target, std::wstring const& key, std::wstring const& exe, DWO
 }
 
 void DeskLock() {
-    if (!FaceTaught() || g_winLocked || DeskLocked()) {
+    if (!FaceTaught() || g_s.appLockPassword.empty()) {
+        return;  // Without a password nobody could open it when the camera fails.
+    }
+    if (DeskLocked()) {
+        LockTakeFocus();
+        LockFaceIdStart();
+        InvalidateRect(g_lock.hwnd, nullptr, FALSE);
         return;
     }
     if (g_lock.hwnd) {
@@ -14042,18 +14166,17 @@ void DeskLock() {
     LockShow(GetDesktopWindow(), kDeskKey, L"", 0, false);
 }
 
-// Windows' own lock came up or was opened.
+// Windows' own lock came up or was opened. Ours is there before Windows' goes, so the
+// desktop never shows in between; the camera waits until then.
 void DeskSession(bool locked) {
+    g_asleep = false;
     g_winLocked = locked;
-    if (locked) {
-        if (DeskLocked()) {
-            LockClose(false);
-        }
-    } else if (std::exchange(g_deskCancel, false)) {
-        DeskPassed(1);
-    } else {
-        DeskLock();
-    }
+    DeskLock();
+}
+
+void DeskSleep(bool asleep) {
+    g_asleep = asleep;
+    DeskLock();
 }
 
 void AppLockCheck(HWND fg) {
@@ -14244,7 +14367,7 @@ void CALLBACK HotCornerProc(HWND, UINT, UINT_PTR, DWORD) {
     static int corner = 0;
     static ULONGLONG since = 0;
     static bool fired = false;
-    if (!g_s.hotCorners) {
+    if (!g_s.hotCorners || g_deskLocked) {
         corner = 0;
         return;
     }
@@ -17167,6 +17290,9 @@ LRESULT CALLBACK PopWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 // Without activate it doesn't take the focus from what the user is doing.
 void OpenPopover(int kind, bool activate) {
+    if (g_deskLocked) {
+        return;
+    }
     if (g_pop.hwnd) {
         int was = g_pop.kind;
         ClosePopover();
@@ -18242,8 +18368,8 @@ LRESULT CALLBACK ClockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_POWERBROADCAST:
-            if (wp == PBT_APMRESUMEAUTOMATIC) {
-                DeskLock();
+            if (wp == PBT_APMSUSPEND || wp == PBT_APMRESUMEAUTOMATIC) {
+                DeskSleep(wp == PBT_APMSUSPEND);
             }
             return TRUE;
         case WM_DISPLAYCHANGE:
@@ -21203,6 +21329,9 @@ void SwRender() {
 }
 
 void SwOpen() {
+    if (g_deskLocked) {
+        return;
+    }
     g_sw.apps.clear();
     EnumWindows(SwEnum, (LPARAM)&g_sw.apps);
     auto& apps = g_sw.apps;
@@ -21856,12 +21985,39 @@ HWND FilesInFront() {
     return fg;
 }
 
+// While the desktop is locked only what types a password gets through: no Windows key, no
+// Alt+Tab, Ctrl+Shift+Esc, Alt+F4 or other app's shortcut. Ctrl+Alt+Del is Windows' own.
+bool DeskKeyBlocked(DWORD vk, bool alt) {
+    auto down = [](int v) { return (GetAsyncKeyState(v) & 0x8000) != 0; };
+    if (vk == VK_LWIN || vk == VK_RWIN || vk == VK_APPS || vk == VK_SNAPSHOT || vk == VK_HELP ||
+        (vk >= VK_F1 && vk <= VK_F24) || (vk >= VK_BROWSER_BACK && vk <= VK_BROWSER_HOME) ||
+        (vk >= VK_LAUNCH_MAIL && vk <= VK_LAUNCH_APP2)) {
+        return true;
+    }
+    if ((vk >= VK_SHIFT && vk <= VK_MENU) || (vk >= VK_LSHIFT && vk <= VK_RMENU)) {
+        return false;
+    }
+    if (down(VK_LWIN) || down(VK_RWIN)) {
+        return true;
+    }
+    if (!alt && !down(VK_CONTROL)) {
+        return false;
+    }
+    // The right Alt key types letters on some keyboards.
+    return !down(VK_RMENU) || vk == VK_TAB || vk == VK_ESCAPE || vk == VK_SPACE;
+}
+
 LRESULT CALLBACK KeyHookProc(int code, WPARAM wp, LPARAM lp) {
     static bool switching = false;
     static ULONGLONG typed = 0;
     static DWORD held = 0;
     auto* k = (KBDLLHOOKSTRUCT*)lp;
     const HWND clock = g_clockWnd;
+    if (code == HC_ACTION && g_deskLocked) {
+        const bool typing = (k->flags & LLKHF_UP) ||
+                            !DeskKeyBlocked(k->vkCode, (k->flags & LLKHF_ALTDOWN) != 0);
+        return typing ? CallNextHookEx(nullptr, code, wp, lp) : 1;
+    }
     if (code != HC_ACTION || !clock || k->dwExtraInfo == kKeyTag) {
         return CallNextHookEx(nullptr, code, wp, lp);
     }
@@ -21997,7 +22153,7 @@ void StartKeys() {
     if (g_s.quickLook && !g_lookThread.joinable()) {
         g_lookThread.start(LookThreadProc);
     }
-    if ((g_s.quickLook || g_s.altTab) && !g_keyThread.joinable()) {
+    if ((g_s.quickLook || g_s.altTab || !g_s.appLockPassword.empty()) && !g_keyThread.joinable()) {
         g_keyThread.start(KeyThreadProc);
     }
 }
@@ -22088,6 +22244,11 @@ void ClockThreadProc() {
         }
     }
     g_clockWnd = hwnd;
+    // First of all: nothing of the desktop can be used before.
+    WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+    if (!DeskPassed()) {
+        DeskLock();
+    }
     {
         RAWINPUTDEVICE r{0x0D, 0x05, RIDEV_INPUTSINK, hwnd};
         if (RegisterRawInputDevices(&r, 1, sizeof(r))) {
@@ -22126,10 +22287,6 @@ void ClockThreadProc() {
         AppLockCheck(GetForegroundWindow());
     }
     g_shellReady = true;
-    WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
-    if (!DeskPassed()) {
-        DeskLock();
-    }
     // Once the start is over: the logos for Launchpad.
     const UINT_PTR warmTimer = SetTimer(nullptr, 0, 15000, [](HWND, UINT, UINT_PTR id, DWORD) {
         KillTimer(nullptr, id);
@@ -22195,6 +22352,7 @@ void ClockThreadProc() {
     if (lockTimer) {
         KillTimer(nullptr, lockTimer);
     }
+    DeskUncover();
     if (g_lock.hwnd) {
         HWND lh = g_lock.hwnd;
         g_lock.hwnd = nullptr;
@@ -22405,7 +22563,7 @@ LRESULT CALLBACK BootWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_LBUTTONDOWN:
         case WM_RBUTTONDOWN:
         case WM_KEYDOWN:
-            if (!g_boot.leaving) {
+            if (!g_boot.leaving && g_shellReady) {  // Not before the lock is there.
                 g_boot.leaving = true;
                 g_boot.leaveAt = GetTickCount64();
             }

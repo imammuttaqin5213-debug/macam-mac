@@ -66,10 +66,15 @@ class Cam : IDisposable
     // Off the UI thread. Frames come on the camera's thread; those that arrive within the gap (ms), or while one is looked at, are left out.
     public Cam(string id, int gap, Action<byte[], int, int> each)
     {
-        this.gap = gap; got = each; var l = All(); if (l.Count == 0) throw new InvalidOperationException("No camera was found."); if (l.All(x => x.Key != id)) id = l[0].Key; Exception why = null;
-        foreach (var m in new[] { MediaCaptureSharingMode.ExclusiveControl, MediaCaptureSharingMode.SharedReadOnly }) { cap = new MediaCapture(); try { Files.Wait(cap.InitializeAsync(new MediaCaptureInitializationSettings { VideoDeviceId = id, StreamingCaptureMode = StreamingCaptureMode.Video, MemoryPreference = MediaCaptureMemoryPreference.Cpu, SharingMode = m })); why = null; break; } catch (Exception e) { why = e; cap.Dispose(); } }
+        // The chosen camera opens at once; the list, which takes a while, is asked for only when it doesn't.
+        this.gap = gap; got = each; Exception why = null; if (id != "") try { cap = Begin(id, MediaCaptureSharingMode.ExclusiveControl); } catch (Exception) { cap = null; }
+        if (cap == null) { var l = All(); if (l.Count == 0) throw new InvalidOperationException("No camera was found."); if (l.All(x => x.Key != id)) id = l[0].Key; foreach (var m in new[] { MediaCaptureSharingMode.ExclusiveControl, MediaCaptureSharingMode.SharedReadOnly }) try { cap = Begin(id, m); why = null; break; } catch (Exception e) { why = e; } }
         if (why != null) throw why; var s = cap.FrameSources.Values.FirstOrDefault(x => x.Info.SourceKind == MediaFrameSourceKind.Color && x.Info.MediaStreamType == Windows.Media.Capture.MediaStreamType.VideoPreview) ?? cap.FrameSources.Values.FirstOrDefault(x => x.Info.SourceKind == MediaFrameSourceKind.Color); if (s == null) { cap.Dispose(); throw new InvalidOperationException("No color camera was found."); }
         reader = Files.Wait(cap.CreateFrameReaderAsync(s, Windows.Media.MediaProperties.MediaEncodingSubtypes.Bgra8)); reader.FrameArrived += Arrived; var st = Files.Wait(reader.StartAsync()); if (st != MediaFrameReaderStartStatus.Success) { Dispose(); throw new InvalidOperationException("The camera did not start (" + st + ")."); }
+    }
+    static MediaCapture Begin(string id, MediaCaptureSharingMode m)
+    {
+        var c = new MediaCapture(); try { Files.Wait(c.InitializeAsync(new MediaCaptureInitializationSettings { VideoDeviceId = id, StreamingCaptureMode = StreamingCaptureMode.Video, MemoryPreference = MediaCaptureMemoryPreference.Cpu, SharingMode = m })); return c; } catch (Exception) { c.Dispose(); throw; }
     }
     void Arrived(MediaFrameReader r, MediaFrameArrivedEventArgs a)
     {
@@ -98,8 +103,16 @@ static class Unlock
     {
         try
         {
-            var l = Faces.Load(); if (l.Count == 0) return 2; var e = new FaceEngine(Faces.Models); int hits = 0; var done = new System.Threading.ManualResetEvent(false);
-            using (new Cam(Faces.Camera, 140, (px, w, h) => { var f = e.Find(px, w, h); hits = Next(hits, f, f == null || !Straight(f) ? 0 : Faces.Best(l, e.Know(px, w, h, f))); if (hits >= 3) done.Set(); })) return done.WaitOne(20000) ? Open : 3;
+            var l = Faces.Load(); if (l.Count == 0) return 2; int hits = 0; var done = new System.Threading.ManualResetEvent(false);
+            // The models load while the camera opens.
+            var ready = System.Threading.Tasks.Task.Run(() => { var e = new FaceEngine(Faces.Models); e.Warm(); return e; });
+            using (new Cam(Faces.Camera, 40, (px, w, h) =>
+            {
+                if (ready.IsFaulted) { done.Set(); return; } if (!ready.IsCompleted) return; var e = ready.Result; var f = e.Find(px, w, h); double like = f == null || !Straight(f) ? 0 : Faces.Best(l, e.Know(px, w, h, f)); hits = Next(hits, f, like); if (hits >= 3) done.Set();
+            })) {
+                // Out at once: closing the camera takes almost a second, and it closes with the program anyway.
+                int code = done.WaitOne(20000) ? ready.IsFaulted ? 4 : Open : 3; Environment.Exit(code); return code;
+            }
         }
         catch (Exception x) { App.Log(x); return 4; }
     }
@@ -121,13 +134,13 @@ class Learner
     {
         if (Done) return; Facing = -1; if (f == null) { Say = Cam.Dark ? "It\u2019s dark here. Turn on a light in front of you" : "Move your face into the circle"; calm = Math.Max(0, calm - 1); return; } double big = f.W / Math.Min(w, h), cx = (f.X + f.W / 2) / w; if (big < .1) { Say = "Come a little closer"; return; } if (big > .95) { Say = "Move back a little"; return; } if (Math.Max(f.P[7], f.P[9]) > h * .97) { Say = "Tilt the screen towards you a little"; return; } if (Math.Min(f.P[1], f.P[3]) < h * .03) { Say = "Tilt the screen back a little"; return; } if (cx < .12 || cx > .88) { Say = "Move to the middle"; return; }
         // The camera may sit beside or below the eyes: what the person calls straight is the middle.
-        if (Looks.Count == 0) { Say = "Look straight at the camera"; if (Math.Abs(f.Turn) > .4) { calm = Math.Max(0, calm - 1); return; } nod = calm == 0 ? f.Nod : nod * .7 + f.Nod * .3; turn = calm == 0 ? f.Turn : turn * .7 + f.Turn * .3; if (++calm < 4) return; Looks.Add(know()); began = asked = seen = now; Aim(now); return; }
+        if (Looks.Count == 0) { Say = "Look straight at the camera"; if (Math.Abs(f.Turn) > .4) { calm = Math.Max(0, calm - 1); return; } nod = calm == 0 ? f.Nod : nod * .7 + f.Nod * .3; turn = calm == 0 ? f.Turn : turn * .7 + f.Turn * .3; if (++calm < 3) return; Looks.Add(know()); began = asked = seen = now; Aim(now); return; }
         double x = f.Turn - turn, y = nod - f.Nod, far = Math.Sqrt(x * x + y * y); int s = ((int)Math.Round(Math.Atan2(y, x) / (Math.PI / 4)) + 8) % 8; if (far > .15) Facing = s;
         if (far > .9) { Say = "Too far " + Way[s]; return; }
         if (far > .15 && !Lit[s]) { var v = know(); if (Near(v) > .25) { Lit[s] = true; Looks.Add(v); if (s == goal) Aim(now); } }   // Someone else's face doesn't join in.
         // Straight ahead a few more times, so that a face which hardly turns is learned too.
-        else if (far <= .15 && (now - seen).TotalSeconds > 1.5 && more < 5) { seen = now; var v = know(); if (Near(v) > .4) { more++; Looks.Add(v); } }
-        if ((now - asked).TotalSeconds > 3) Aim(now); double t = (now - began).TotalSeconds; int n = Lit.Count(z => z); if (n == 8 || (n >= 4 && t > 7) || (n >= 2 && t > 11) || (Looks.Count >= 5 && t > 15)) { Done = true; Say = "Done"; return; }
+        else if (far <= .15 && (now - seen).TotalSeconds > .8 && more < 5) { seen = now; var v = know(); if (Near(v) > .4) { more++; Looks.Add(v); } }
+        if ((now - asked).TotalSeconds > 2) Aim(now); double t = (now - began).TotalSeconds; int n = Lit.Count(z => z); if (n == 8 || (n >= 5 && t > 3) || (n >= 3 && t > 5) || (n >= 2 && t > 7) || (Looks.Count >= 5 && t > 9)) { Done = true; Say = "Done"; return; }
         Say = "Turn your head " + Side[goal];
     }
     int more;
@@ -207,7 +220,7 @@ class FaceWin : MacWin
     void Home()
     {
         if (known.Count == 0) { Setup(); return; }
-        var l = new StackPanel(); foreach (var k in known) { var x = k; var d = new DockPanel(); var b = K.Bare(new TextBlock { Text = "Remove", FontSize = 12, Foreground = red, Padding = new Thickness(6) }, "Remove " + k.Name, () => { known.Remove(x); Faces.Save(known); Home(); }); DockPanel.SetDock(b, System.Windows.Controls.Dock.Right); b.VerticalAlignment = VerticalAlignment.Center; d.Children.Add(b); var n = T(k.Name, 12.5, true, Brushes.White); n.VerticalAlignment = VerticalAlignment.Center; n.TextWrapping = TextWrapping.NoWrap; n.TextTrimming = TextTrimming.CharacterEllipsis; d.Children.Add(n); var r = Box(d); if (l.Children.Count > 0) r.Margin = new Thickness(0, 8, 0, 0); l.Children.Add(r); }
+        var l = new StackPanel(); foreach (var k in known) { var x = k; var d = new DockPanel(); var b = K.Bare(new TextBlock { Text = "Remove", FontSize = 12, Foreground = red, Padding = new Thickness(6) }, "Remove " + k.Name, () => Ask_("Your App Lock password is required to remove a face.", Home, () => { known.Remove(x); Faces.Save(known); Home(); })); DockPanel.SetDock(b, System.Windows.Controls.Dock.Right); b.VerticalAlignment = VerticalAlignment.Center; d.Children.Add(b); var n = T(k.Name, 12.5, true, Brushes.White); n.VerticalAlignment = VerticalAlignment.Center; n.TextWrapping = TextWrapping.NoWrap; n.TextTrimming = TextTrimming.CharacterEllipsis; d.Children.Add(n); var r = Box(d); if (l.Children.Count > 0) r.Margin = new Thickness(0, 8, 0, 0); l.Children.Add(r); }
         Page("Face ID", "Opens your locked apps when it sees you. The password always works too. A photo of you may fool a normal camera.", new ScrollViewer { Content = l, MaxHeight = 230, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, Pill("Add Face", false, Setup), Pill("Done", true, Leave));
     }
     void Choose()
@@ -232,7 +245,7 @@ class FaceWin : MacWin
         // The camera's light: green while it looks.
         v.Children.Add(ring); say = T(learn.Say, 12.5, true, Brushes.White); say.HorizontalAlignment = HorizontalAlignment.Center; say.TextAlignment = TextAlignment.Center; say.Margin = new Thickness(20, 14, 20, 0); AutomationProperties.SetLiveSetting(say, AutomationLiveSetting.Polite); v.Children.Add(say); s.Children.Add(v); s.Children.Add(cross); s.Children.Add(new Ellipse { Width = 5, Height = 5, Fill = U.B(0x32D74B), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -22, 0, 0) });
         Put(s, Scan_); int t = turn; if (App.Testing) return;
-        U.Async(() => { if (engine == null) engine = new FaceEngine(Faces.Models); var l = learn; return new Cam(Faces.Camera, 60, (px, w, h) => { var f = engine.Find(px, w, h); l.Feed(f, w, h, () => engine.Know(px, w, h, f), DateTime.Now); var said = l.Say; var end = l.Done; int at = l.Facing; Dispatcher.BeginInvoke((Action)(() => { if (t == turn) Paint(px, w, h, at, said, end); }), DispatcherPriority.Render); }); },
+        U.Async(() => { if (engine == null) { engine = new FaceEngine(Faces.Models); engine.Warm(); } var l = learn; return new Cam(Faces.Camera, 30, (px, w, h) => { var f = engine.Find(px, w, h); l.Feed(f, w, h, () => engine.Know(px, w, h, f), DateTime.Now); var said = l.Say; var end = l.Done; int at = l.Facing; Dispatcher.BeginInvoke((Action)(() => { if (t == turn) Paint(px, w, h, at, said, end); }), DispatcherPriority.Render); }); },
             c => { if (t == turn) cam = c; else c.Dispose(); }, e => { if (t == turn) say.Text = "The camera can't be used: " + e.Message; });
     }
     // The picture is a mirror, so the person's left is at the left; the ring turns blue where the head has been, and shows lightly where it is.
@@ -249,7 +262,7 @@ class FaceWin : MacWin
         Off(); int t = turn; say.Text = "Face captured"; cross.Visibility = Visibility.Hidden; face.Visibility = Visibility.Hidden; foreach (var x in ticks) x.Visibility = Visibility.Hidden; var c = new Ellipse { Width = 206, Height = 206, Stroke = blue, StrokeThickness = 11 }; Canvas.SetLeft(c, 7); Canvas.SetTop(c, 7); ring.Children.Add(c);
         var p = new System.Windows.Shapes.Path { Data = Geometry.Parse("M88,112L103,127L133,94"), Stroke = blue, StrokeThickness = 6.5, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round }; ring.Children.Add(p); if (App.Testing) return;
         if (Move_) { const double len = 10.3; p.StrokeDashArray = new DoubleCollection { len, 100 }; p.StrokeDashCap = PenLineCap.Round; p.StrokeDashOffset = len; p.Opacity = 0; p.BeginAnimation(Shape.StrokeDashOffsetProperty, new System.Windows.Media.Animation.DoubleAnimation(len, 0, new Duration(TimeSpan.FromMilliseconds(260))) { BeginTime = TimeSpan.FromMilliseconds(140) }); p.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, new Duration(TimeSpan.FromMilliseconds(20))) { BeginTime = TimeSpan.FromMilliseconds(140) }); c.BeginAnimation(Shape.StrokeThicknessProperty, new System.Windows.Media.Animation.DoubleAnimation(3, 11, new Duration(TimeSpan.FromMilliseconds(160)))); }
-        var wait_ = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1300) }; wait_.Tick += (s, e) => { wait_.Stop(); if (t == turn && !leaving) Name_(); }; wait_.Start();
+        var wait_ = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) }; wait_.Tick += (s, e) => { wait_.Stop(); if (t == turn && !leaving) Name_(); }; wait_.Start();
     }
 
     TextBox name; PasswordBox pass; TextBlock bad;
@@ -259,15 +272,21 @@ class FaceWin : MacWin
     }
     void Confirm()
     {
-        var called = name.Text.Trim(); if (called == "") called = "Face " + (known.Count + 1); pass = new PasswordBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Brushes.White, CaretBrush = blue, FontSize = 13, VerticalAlignment = VerticalAlignment.Center }; AutomationProperties.SetName(pass, "App Lock password"); var hint = T("Enter password", 12.5, false, faint); hint.VerticalAlignment = VerticalAlignment.Center; hint.IsHitTestVisible = false; hint.Margin = new Thickness(3, 0, 0, 0); var f = new Grid(); f.Children.Add(hint); f.Children.Add(pass);
-        bad = T("", 11, false, red); bad.Margin = new Thickness(8, 6, 0, 0); bad.Visibility = Visibility.Collapsed; var b = new StackPanel(); b.Children.Add(Box(f)); b.Children.Add(bad); Action go = () => { if (pass.Password != "") Keep(called); }; var ok = Pill("Confirm", true, go); ok.IsEnabled = false; pass.PasswordChanged += (s, e) => { ok.IsEnabled = pass.Password != ""; hint.Visibility = pass.Password == "" ? Visibility.Visible : Visibility.Hidden; }; pass.KeyDown += (s, e) => { if (e.Key == Key.Enter) go(); };
-        Page("Enter your password", "Your App Lock password is required to add a face. The face is encrypted and securely stored on your device. Face ID works entirely offline, so your face and password never leave it.", b, Pill("Back", false, Name_), ok); var now = pass; Dispatcher.BeginInvoke((Action)(() => now.Focus()), DispatcherPriority.Input);
+        var called = name.Text.Trim(); if (called == "") called = "Face " + (known.Count + 1);
+        Ask_("Your App Lock password is required to add a face. The face is encrypted and securely stored on your device. Face ID works entirely offline, so your face and password never leave it.", Name_, () => { known.Add(new Known { Name = called, Looks = learn.Looks }); Faces.Save(known); Leave(); });
+    }
+    // Asks for App Lock's password; nothing goes on without it.
+    void Ask_(string why, Action back, Action then)
+    {
+        pass = new PasswordBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Brushes.White, CaretBrush = blue, FontSize = 13, VerticalAlignment = VerticalAlignment.Center }; AutomationProperties.SetName(pass, "App Lock password"); var hint = T("Enter password", 12.5, false, faint); hint.VerticalAlignment = VerticalAlignment.Center; hint.IsHitTestVisible = false; hint.Margin = new Thickness(3, 0, 0, 0); var f = new Grid(); f.Children.Add(hint); f.Children.Add(pass);
+        bad = T("", 11, false, red); bad.Margin = new Thickness(8, 6, 0, 0); bad.Visibility = Visibility.Collapsed; var b = new StackPanel(); b.Children.Add(Box(f)); b.Children.Add(bad); Action go = () => { if (pass.Password != "") Keep(then); }; var ok = Pill("Confirm", true, go); ok.IsEnabled = false; pass.PasswordChanged += (s, e) => { ok.IsEnabled = pass.Password != ""; hint.Visibility = pass.Password == "" ? Visibility.Visible : Visibility.Hidden; }; pass.KeyDown += (s, e) => { if (e.Key == Key.Enter) go(); };
+        Page("Enter your password", why, b, Pill("Back", false, back), ok); var now = pass; Dispatcher.BeginInvoke((Action)(() => now.Focus()), DispatcherPriority.Input);
     }
     void Bad(string s) { bad.Text = s; if (bad.Visibility == Visibility.Visible) return; bad.Visibility = Visibility.Visible; Size_(W + 2 * Hang.Ear, panel.ActualHeight + 22, null); }
-    void Keep(string called)
+    void Keep(Action then)
     {
         if (DateTime.Now < wait) { Bad("Too many tries. Try again in " + (int)Math.Ceiling((wait - DateTime.Now).TotalSeconds) + " s."); return; } bool ok = Faces.Right(pass.Password); pass.Clear(); if (!ok) { if (++wrong >= 5) { wrong = 0; wait = DateTime.Now.AddSeconds(30); } Bad("Wrong password."); return; }
-        known.Add(new Known { Name = called, Looks = learn.Looks }); Faces.Save(known); Leave();
+        wrong = 0; then();
     }
 
     // MACAM_CAM=1: a quarter of a minute with the real camera. Only numbers are written, no picture is kept.
@@ -286,13 +305,13 @@ class FaceWin : MacWin
         l.Feed(at(.4, 0), 640, 480, () => you, now); K.Must(!l.Lit.Any(z => z), "another face joined in"); l.Feed(at(1, 0), 640, 480, () => me, now); K.Must(l.Say == "Too far left" && l.Facing == 0, "too far"); for (int k = 0; k < 8; k++) { double a = k * Math.PI / 4; l.Feed(at(.4 * Math.Cos(a), -.4 * Math.Sin(a)), 640, 480, () => me, now); K.Must(l.Lit[k], "side " + Learner.Side[k]); } K.Must(l.Done && l.Looks.Count == 9, "all sides");
         K.Must(Of(40) == 0 && Of(50) == 1 && Of(60) == 2 && Of(0) == 4 && Of(20) == 6 && Of(79) == 4, "marks of the ring");
         // A face that never turns, off the middle, with pictures without a face in between, is learned as well; another person's isn't.
-        var q = new Learner(); var t0 = now; for (int i = 0; i < 400 && !q.Done; i++, t0 = t0.AddMilliseconds(60)) q.Feed(i % 5 == 4 ? null : at(.3, .6), 640, 480, () => me, t0); K.Must(q.Done && q.Looks.Count >= 5 && (t0 - now).TotalSeconds < 18, "a face that hardly turns"); q = new Learner(); t0 = now; for (int i = 0; i < 400; i++, t0 = t0.AddMilliseconds(60)) q.Feed(at(0, 0), 640, 480, () => i < 10 ? me : you, t0); K.Must(!q.Done && q.Looks.Count == 1, "another face was learned");
+        var q = new Learner(); var t0 = now; for (int i = 0; i < 400 && !q.Done; i++, t0 = t0.AddMilliseconds(60)) q.Feed(i % 5 == 4 ? null : at(.3, .6), 640, 480, () => me, t0); K.Must(q.Done && q.Looks.Count >= 5 && (t0 - now).TotalSeconds < 11, "a face that hardly turns"); q = new Learner(); t0 = now; for (int i = 0; i < 400; i++, t0 = t0.AddMilliseconds(60)) q.Feed(at(0, 0), 640, 480, () => i < 10 ? me : you, t0); K.Must(!q.Done && q.Looks.Count == 1, "another face was learned");
         var dark = new byte[640 * 480 * 4]; for (int i = 0; i < dark.Length; i++) dark[i] = (byte)(5 + i / 4 % 640 % 40); K.Must(FaceEngine.Middle(dark, 640, 480) < .1, "dark"); FaceEngine.Even(dark, 640, 480); K.Must(dark[39 * 4] - dark[0] > 100, "local light"); var low = at(0, 0); low.P[7] = low.P[9] = 475; q = new Learner(); q.Feed(low, 640, 480, () => me, now); K.Must(q.Say.StartsWith("Tilt"), "chin out of the picture");
         if (Environment.GetEnvironmentVariable("MACAM_CAM") == "1") { Look(); return; }
         K.Must(Unlock.Next(0, at(0, 0), .4) == 0 && Unlock.Next(2, null, 0) == 2 && Unlock.Next(2, l.Looks == null ? null : at(0, 0), .6) == 3 && Unlock.Next(2, at(0, 0), .4) == 1 && !Unlock.Straight(at(.7, 0)), "three that agree");
         var kn = new List<Known> { new Known { Name = "A\tb", Looks = { me, you } } }; Faces.Save(kn); var re = Faces.Load(); K.Must(re.Count == 1 && re[0].Name == "A b" && re[0].Looks.Count == 2 && Faces.Best(re, you) == 1 && !Encoding.UTF8.GetString(File.ReadAllBytes(Store.File(Faces.File_))).Contains("A b"), "kept encrypted"); Faces.Save(new List<Known>()); K.Must(!File.Exists(Store.File(Faces.File_)) && Faces.Load().Count == 0, "removed for good");
         K.Must(File.Exists(System.IO.Path.Combine(Faces.Models, "yunet.onnx")), "models"); var en = new FaceEngine(Faces.Models); K.Must(en.Find(new byte[640 * 480 * 4], 640, 480) == null, "a face in the dark"); K.Must(Math.Abs(en.Know(new byte[640 * 480 * 4], 640, 480, at(0, 0)).Sum(z => z * z) - 1) < .01, "face numbers");
 Setup(); App.Shot(dir + "/face-start.png"); Choose(); App.Shot(dir + "/face-camera.png"); Scan(); App.Shot(dir + "/face-ready.png"); learn = l; Array.Clear(l.Lit, 3, 5); var px = new byte[640 * 480 * 4]; for (int i = 0; i < px.Length; i++) px[i] = (byte)(i / 4 % 640 / 40 * 14); Paint(px, 640, 480, 6, "Turn your head to the top right", false); App.Shot(dir + "/face-scan.png"); Paint(px, 640, 480, 6, "", true); App.Shot(dir + "/face-captured.png");
-        Name_(); App.Shot(dir + "/face-name.png"); Confirm(); App.Shot(dir + "/face-password.png"); K.Must(pass.Password == "" && bad.Visibility != Visibility.Visible, "password page"); known = new List<Known> { new Known { Name = "Face 1" }, new Known { Name = "With glasses" } }; Home(); App.Shot(dir + "/face-home.png"); K.Must(layers.Children.Count == 1, "old pages gone");
+        Name_(); App.Shot(dir + "/face-name.png"); Confirm(); App.Shot(dir + "/face-password.png"); K.Must(pass.Password == "" && bad.Visibility != Visibility.Visible, "password page"); known = new List<Known> { new Known { Name = "Face 1" }, new Known { Name = "With glasses" } }; Home(); App.Shot(dir + "/face-home.png"); K.Must(layers.Children.Count == 1, "old pages gone"); bool went = false; Ask_("", Home, () => went = true); pass.Password = "not it " + Guid.NewGuid(); Keep(() => went = true); K.Must(!went && known.Count == 2 && bad.Visibility == Visibility.Visible, "a wrong password went on");
     }
 }
