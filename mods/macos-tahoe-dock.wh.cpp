@@ -12585,6 +12585,7 @@ struct AppLockState {
     UINT_PTR shownTimer = 0;
     bool unlocking = false;
     HANDLE faceProc = nullptr;  // Face ID.exe, looking through the camera.
+    int faceNo = 0;  // Strangers seen since the last unlock: five, and only the password helps.
     int face = 0;  // 0 not set up, 1 looking, 2 nobody known seen, 3 known, 4 no camera.
     ULONGLONG faceAt = 0;  // Since when.
     HWND notch = nullptr;  // Shows it; stays a moment after the lock is gone.
@@ -13165,7 +13166,14 @@ void FaceNotchEnd() {
 
 void LockFaceIdStop() {
     if (g_lock.faceProc) {
-        TerminateProcess(g_lock.faceProc, 0);  // Lets go of the camera at once.
+        // It puts the camera's light back and goes; only if it hangs it's ended.
+        const std::wstring stop = L"Local\\MacamFaceStop" + std::to_wstring(GetProcessId(g_lock.faceProc));
+        if (HANDLE e = OpenEventW(EVENT_MODIFY_STATE, FALSE, stop.c_str())) {
+            SetEvent(e);
+            CloseHandle(e);
+            WaitForSingleObject(g_lock.faceProc, 400);
+        }
+        TerminateProcess(g_lock.faceProc, 0);
         CloseHandle(g_lock.faceProc);
         g_lock.faceProc = nullptr;
     }
@@ -13181,7 +13189,7 @@ bool FaceTaught() {
 void LockFaceIdStart() {
     LockFaceIdStop();
     if (!g_lock.hwnd || g_winLocked || g_asleep || GetTickCount64() < g_lock.waitUntil ||
-        !FaceTaught()) {
+        !FaceTaught() || g_lock.faceNo >= 5) {
         if (g_lock.hwnd) {
             KillTimer(g_lock.hwnd, kLockFaceTimer);
         }
@@ -13508,7 +13516,7 @@ void LockSubmit() {
     }
     LockLog(L"submit len=%d ok=%d", (int)g_lock.typed.size(), (int)LockPasswordOk());
     if (LockPasswordOk()) {
-        g_lock.fails = 0;
+        g_lock.fails = g_lock.faceNo = 0;
         LockClose(true);
         return;
     }
@@ -13696,7 +13704,7 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     // The app opens while the ring still turns.
                     if (GetTickCount64() - g_lock.faceAt > kFaceUnlock) {
                         KillTimer(hwnd, kLockFaceTimer);
-                        g_lock.fails = 0;
+                        g_lock.fails = g_lock.faceNo = 0;
                         LockClose(true);
                     }
                     return 0;
@@ -13709,7 +13717,8 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     GetExitCodeProcess(g_lock.faceProc, &code);
                 }
                 LockFaceIdStop();
-                g_lock.face = code == kFaceKnown ? 3 : code == 2 ? 0 : code == 3 ? 2 : 4;
+                g_lock.faceNo += code == 5;
+                g_lock.face = code == kFaceKnown ? 3 : code == 2 ? 0 : code == 3 || code == 5 ? 2 : 4;
                 g_lock.faceAt = GetTickCount64();
                 if (g_lock.face != 3) {
                     KillTimer(hwnd, kLockFaceTimer);

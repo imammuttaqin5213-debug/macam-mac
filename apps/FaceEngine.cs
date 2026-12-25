@@ -1,5 +1,5 @@
-﻿// Finds a face and tells whether it is a known one, with Windows' own machine learning and two models of the OpenCV Zoo:
-// YuNet (the place of the eyes, nose and mouth) and SFace (128 numbers that are alike for the same person). All on this PC.
+﻿// Finds a face and tells whether it is a known one, with Windows' own machine learning and two models:
+// YuNet (the place of the eyes, nose and mouth) and AuraFace (512 numbers that are alike for the same person). All on this PC.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -17,12 +17,12 @@ class Face
 
 class FaceEngine
 {
-    // SFace's own limit for the same person is .363; an unlock asks for more.
+    // Measured with a laptop camera in a dark room, several pictures joined: the owner mostly .52 to .75, a brother or sister .22 to .33.
     public const double Same = .5;
     const int N = 640; readonly LearningModelSession find, know; readonly float[] input = new float[3 * N * N];
     public FaceEngine(string dir)
     {
-        var d = new LearningModelDevice(LearningModelDeviceKind.Cpu); find = new LearningModelSession(LearningModel.LoadFromFilePath(Path.Combine(dir, "yunet.onnx")), d); know = new LearningModelSession(LearningModel.LoadFromFilePath(Path.Combine(dir, "sface.onnx")), d);
+        var d = new LearningModelDevice(LearningModelDeviceKind.Cpu); find = new LearningModelSession(LearningModel.LoadFromFilePath(Path.Combine(dir, "yunet.onnx")), d); know = new LearningModelSession(LearningModel.LoadFromFilePath(Path.Combine(dir, "auraface.onnx")), d);
     }
     // The first use of a model is slow: this gets it over with.
     public void Warm() { var px = new byte[160 * 160 * 4]; Find(px, 160, 160); Know(px, 160, 160, new Face { P = (double[])Spot.Clone() }); }
@@ -31,34 +31,39 @@ class FaceEngine
     {
         double k = Math.Max(w, h) / (double)N; int n = N * N; Array.Clear(input, 0, input.Length);
         for (int y = 0; y < Math.Min(N, (int)(h / k)); y++) for (int x = 0; x < Math.Min(N, (int)(w / k)); x++) { int s = ((int)(y * k) * w + (int)(x * k)) * 4, t = y * N + x; input[t] = px[s]; input[n + t] = px[s + 1]; input[2 * n + t] = px[s + 2]; }
-        var b = new LearningModelBinding(find); b.Bind("input", TensorFloat.CreateFromArray(new long[] { 1, 3, N, N }, input)); var o = find.Evaluate(b, "").Outputs; Face best = null;
+        var got = Run(find, new long[] { 1, 3, N, N }, input); Face best = null;
         foreach (int st in new[] { 8, 16, 32 })
         {
-            Func<string, IReadOnlyList<float>> get = z => ((TensorFloat)o[z + "_" + st]).GetAsVectorView(); var cls = All(get("cls")); var obj = All(get("obj")); IReadOnlyList<float> box = null, kps = null; int cols = N / st;
+            float[] cls = got["cls_" + st], obj = got["obj_" + st], box = got["bbox_" + st], kps = got["kps_" + st]; int cols = N / st;
             for (int i = 0; i < cls.Length; i++)
             {
-                double sc = Math.Sqrt(Math.Max(0, Math.Min(1, cls[i])) * Math.Max(0, Math.Min(1, obj[i]))); if (sc < .6) continue; if (box == null) { box = get("bbox"); kps = get("kps"); }
+                double sc = Math.Sqrt(Math.Max(0, Math.Min(1, cls[i])) * Math.Max(0, Math.Min(1, obj[i]))); if (sc < .6) continue;
                 int c = i % cols, r = i / cols; var f = new Face { Score = sc, W = Math.Exp(box[i * 4 + 2]) * st * k, H = Math.Exp(box[i * 4 + 3]) * st * k }; if (best != null && f.W * f.H * sc <= best.W * best.H * best.Score) continue;
                 f.X = (c + box[i * 4]) * st * k - f.W / 2; f.Y = (r + box[i * 4 + 1]) * st * k - f.H / 2; for (int j = 0; j < 5; j++) { f.P[j * 2] = (kps[i * 10 + j * 2] + c) * st * k; f.P[j * 2 + 1] = (kps[i * 10 + j * 2 + 1] + r) * st * k; } best = f;
             }
         }
         return best;
     }
+    // Everything is let go at once: the garbage collector doesn't see how much memory these hold.
+    static Dictionary<string, float[]> Run(LearningModelSession s, long[] shape, float[] data)
+    {
+        using (var x = TensorFloat.CreateFromArray(shape, data)) { var b = new LearningModelBinding(s); b.Bind(s.Model.InputFeatures[0].Name, x); var o = s.Evaluate(b, "").Outputs.ToDictionary(z => z.Key, z => (TensorFloat)z.Value); var r = o.ToDictionary(z => z.Key, z => All(z.Value.GetAsVectorView())); foreach (var z in o.Values) z.Dispose(); b.Clear(); return r; }
+    }
     static float[] All(IReadOnlyList<float> v) { var a = new float[v.Count]; int i = 0; foreach (var x in v) a[i++] = x; return a; }
 
     static readonly double[] Spot = { 38.2946, 51.6963, 73.5318, 51.5014, 56.0252, 71.7366, 41.5493, 92.3655, 70.7299, 92.2041 };
-    // The face turned upright and brought to size, then its 128 numbers with length 1.
+    // The face turned upright and brought to size, then its 512 numbers with length 1.
     public float[] Know(byte[] px, int w, int h, Face f)
     {
         // Least squares for x' = a x - b y + c, y' = b x + a y + d, from the model's spots to the picture.
         double mx = 0, my = 0, ux = 0, uy = 0; for (int i = 0; i < 5; i++) { mx += Spot[i * 2] / 5; my += Spot[i * 2 + 1] / 5; ux += f.P[i * 2] / 5; uy += f.P[i * 2 + 1] / 5; }
         double a = 0, b = 0, q = 0; for (int i = 0; i < 5; i++) { double x = Spot[i * 2] - mx, y = Spot[i * 2 + 1] - my, u = f.P[i * 2] - ux, v = f.P[i * 2 + 1] - uy; a += x * u + y * v; b += x * v - y * u; q += x * x + y * y; } a /= q; b /= q;
-        const int M = 112; var t = new float[3 * M * M]; for (int y = 0; y < M; y++) for (int x = 0; x < M; x++)
+        const int M = 112; var t = new float[3 * M * M]; for (int i = 0; i < t.Length; i++) t[i] = -1; for (int y = 0; y < M; y++) for (int x = 0; x < M; x++)
         {
             double sx = a * (x - mx) - b * (y - my) + ux, sy = b * (x - mx) + a * (y - my) + uy; int x0 = (int)Math.Floor(sx), y0 = (int)Math.Floor(sy); if (x0 < 0 || y0 < 0 || x0 + 1 >= w || y0 + 1 >= h) continue; double fx = sx - x0, fy = sy - y0; int p = (y0 * w + x0) * 4, l = w * 4;
-            for (int c = 0; c < 3; c++) t[c * M * M + y * M + x] = (float)((px[p + 2 - c] * (1 - fx) + px[p + 6 - c] * fx) * (1 - fy) + (px[p + l + 2 - c] * (1 - fx) + px[p + l + 6 - c] * fx) * fy);
+            for (int c = 0; c < 3; c++) t[c * M * M + y * M + x] = -1 + 1 / 127.5f * (float)((px[p + 2 - c] * (1 - fx) + px[p + 6 - c] * fx) * (1 - fy) + (px[p + l + 2 - c] * (1 - fx) + px[p + l + 6 - c] * fx) * fy);
         }
-        var bd = new LearningModelBinding(know); bd.Bind("data", TensorFloat.CreateFromArray(new long[] { 1, 3, M, M }, t)); var r = All(((TensorFloat)know.Evaluate(bd, "").Outputs["fc1"]).GetAsVectorView()); double len = Math.Sqrt(r.Sum(z => (double)z * z)); return r.Select(z => (float)(z / len)).ToArray();
+        var r = Run(know, new long[] { 1, 3, M, M }, t).Values.First(); return One(r);
     }
     // How light the middle of the picture is, where the face should be, from 0 to 1.
     public static double Middle(byte[] px, int w, int h)
@@ -75,5 +80,8 @@ class FaceEngine
         }
         System.Threading.Tasks.Parallel.For(0, h, y => { double gy = Math.Max(0, Math.Min(T - 1.001, (y + .5) * T / h - .5)); int y0 = (int)gy; float fy = (float)(gy - y0); for (int x = 0; x < w; x++) { double gx = Math.Max(0, Math.Min(T - 1.001, (x + .5) * T / w - .5)); int x0 = (int)gx, i = (y * w + x) * 4; float fx = (float)(gx - x0); int l = (px[i] * 29 + px[i + 1] * 150 + px[i + 2] * 77) >> 8; float v = (map[y0 * T + x0][l] * (1 - fx) + map[y0 * T + x0 + 1][l] * fx) * (1 - fy) + (map[(y0 + 1) * T + x0][l] * (1 - fx) + map[(y0 + 1) * T + x0 + 1][l] * fx) * fy, g = v / Math.Max(1, l); for (int c = 0; c < 3; c++) px[i + c] = (byte)Math.Min(255, px[i + c] * g); } });
     }
+    static float[] One(float[] r) { double len = Math.Sqrt(r.Sum(z => (double)z * z)); return r.Select(z => (float)(z / len)).ToArray(); }
+    // Several pictures of one face as one: what is noise in each of them falls away.
+    public static float[] Mean(IEnumerable<float[]> l) { var m = new float[l.First().Length]; foreach (var v in l) for (int i = 0; i < m.Length; i++) m[i] += v[i]; return One(m); }
     public static double Like(float[] a, float[] b) { double s = 0; for (int i = 0; i < a.Length; i++) s += a[i] * b[i]; return s; }
 }

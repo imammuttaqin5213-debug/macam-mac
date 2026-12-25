@@ -36,9 +36,9 @@ foreach ($a in $apps | Where-Object { -not $Only -or $Only -contains $_[0] }) {
         Copy-Item "$lib\*.dll" "$here\out" -Force; $web = "/r:$lib\Microsoft.Web.WebView2.Core.dll", "/r:$lib\Microsoft.Web.WebView2.Wpf.dll"
     }
     if ($n -eq 'Face ID') {
-        # The two models of the OpenCV Zoo: YuNet (MIT) and SFace (Apache 2.0), fixed versions.
+        # Two models, fixed versions: YuNet of the OpenCV Zoo (MIT) and AuraFace of fal (Apache 2.0, 261 MB).
         $zoo = 'https://github.com/opencv/opencv_zoo/raw/main/models'; New-Item -ItemType Directory -Force "$here\lib\face", "$here\out\face" | Out-Null; [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
-        foreach ($m in @('yunet', "$zoo/face_detection_yunet/face_detection_yunet_2023mar.onnx", '8F2383E4DD3CFBB4553EA8718107FC0423210DC964F9F4280604804ED2552FA4'), @('sface', "$zoo/face_recognition_sface/face_recognition_sface_2021dec.onnx", '0BA9FBFA01B5270C96627C4EF784DA859931E02F04419C829E83484087C34E79')) {
+        foreach ($m in @('yunet', "$zoo/face_detection_yunet/face_detection_yunet_2023mar.onnx", '8F2383E4DD3CFBB4553EA8718107FC0423210DC964F9F4280604804ED2552FA4'), @('auraface', 'https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx', 'A7933EA5330113B01C9B60351D8F4C33003F145D8470AC5F0E52EE2EFFE25C60')) {
             $f = "$here\lib\face\$($m[0]).onnx"; if (-not (Test-Path $f)) { Invoke-WebRequest $m[1] -OutFile $f -UseBasicParsing }
             if ((Get-FileHash $f).Hash -ne $m[2]) { Remove-Item $f; throw "$($m[0]) does not match" }; Copy-Item $f "$here\out\face" -Force
         }
