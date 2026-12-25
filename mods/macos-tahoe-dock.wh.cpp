@@ -8,7 +8,7 @@
 // @include         explorer.exe
 // @license         GPL-3.0
 // @architecture    x86-64
-// @compilerOptions -lole32 -loleaut32 -lruntimeobject -lgdiplus -lgdi32 -luser32 -ladvapi32 -lshell32 -luuid -lwlanapi -lpowrprof -lversion -lbluetoothapis -lshlwapi
+// @compilerOptions -lole32 -loleaut32 -lruntimeobject -lgdiplus -lgdi32 -luser32 -ladvapi32 -lshell32 -luuid -lwlanapi -lpowrprof -lversion -lbluetoothapis -lshlwapi -lwtsapi32
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
@@ -399,6 +399,7 @@ Desktop Clock & Weather. What this mod adds:
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <wtsapi32.h>
 
 #include <shobjidl.h>
 #include <shlobj.h>
@@ -664,6 +665,10 @@ uint32_t g_widgetAccent = 0x0A84FF;
 // the top bar, and its hue (brightest channel 255).
 std::atomic<bool> g_wallBright{false}, g_wallTopBright{false};
 std::atomic<uint32_t> g_wallHue{0xFFFFFF};
+// The wallpaper under the Dock, from left to right, and how often it was measured.
+const int kWallStrip = 8;
+std::atomic<uint32_t> g_wallStrip[kWallStrip]{};
+std::atomic<int> g_wallSeen{0};
 bool g_widgetLight = false;  // Light mode.
 struct GlassTone {
     BYTE a, r, g, b;
@@ -1054,7 +1059,7 @@ bool GlassIsLight() {
         if (g_macStyle == 3 && g_widgetStyle != 1 && g_widgetStyle != 2) {
             return true;  // Leopard's shelf is light glass.
         }
-        return g_widgetStyle == 1 || g_widgetStyle == 2 ? GlassLight(false) : IsLightTheme();
+        return g_wallSeen ? GlassLight(false) : IsLightTheme();  // The widgets know once they run.
     }
     return g_s.glassColor == 1 || (g_s.glassColor == 2 && IsLightTheme()) || (g_macStyle == 3 && g_widgetStyle != 1);
 }
@@ -1298,6 +1303,10 @@ struct HdIcon {
     std::vector<uint8_t> px;  // BGRA, premultiplied, top-down.
     bool failed = true;
     bool mac = false;  // Our own drawing: no plate behind it.
+    bool blank = false;          // Windows' stand-in for a missing logo (see SpotIcon).
+    bool noLogo = false;         // The app has none at all.
+    bool windows = false;        // Part of Windows, with Windows' own logo.
+    std::vector<uint8_t> print;  // Small copy, to tell which icons look the same.
 };
 
 constexpr int kHdIconPx = 128;  // Sharp even fully magnified.
@@ -1940,6 +1949,7 @@ struct DockCtx {
     Shapes::Polygon shelf{nullptr};   // Leopard's Dock, and the icons mirrored in it.
     Controls::Canvas mirrors{nullptr};
     double shelfSig = 0;
+    int wallSeen = 0;                 // The wallpaper the glass was made for.
     Shapes::Rectangle separator{nullptr};
     // Trash at the end of the dock.
     Controls::Image trash{nullptr};
@@ -2116,6 +2126,8 @@ void RestoreAll(DockCtx* c) {
 ////////////////////////////////////////////////////////////////////////////////
 // Liquid Glass materials
 
+Media::GradientStop Stop(wu::Color color, double offset);
+
 Media::Brush MakeGlassBrush(DockCtx* c) {
     const bool light = c->light;
     if (g_s.material == DockMaterial::Solid) {
@@ -2138,8 +2150,30 @@ Media::Brush MakeGlassBrush(DockCtx* c) {
         }
         return c->tintBrush;
     }
+    if (GlassIsClear() && !frosted && g_wallSeen) {
+        // The widgets' glass over the wallpaper. Solid, so that it keeps that color
+        // when a window is behind the Dock.
+        const GlassTone p = GlassPalette(light, false);
+        double k = p.a / 255.0;
+        // The Liquid Glass slider: past the default 20% it thickens every look.
+        if (g_s.glassTint > 0.2) {
+            k += (0.97 - k) * std::max(0.0, (g_s.glassTint - 0.2) / 0.8);
+        }
+        auto over = [&](uint32_t wall, int shift, BYTE v) {
+            return (uint8_t)std::lround((wall >> shift & 255) * (1 - k) + v * k);
+        };
+        Media::LinearGradientBrush b;
+        b.StartPoint({0, 0});
+        b.EndPoint({1, 0});
+        for (int i = 0; i < kWallStrip; i++) {
+            const uint32_t w = g_wallStrip[i];
+            b.GradientStops().Append(Stop({0xFF, over(w, 16, p.r), over(w, 8, p.g), over(w, 0, p.b)},
+                                          (double)i / (kWallStrip - 1)));
+        }
+        return b;
+    }
     if (GlassIsClear() && !frosted) {
-        // Clear glass: a smoky dark tint, the desktop still shows through
+        // Until the wallpaper is measured. Clear glass: a smoky dark tint, the desktop still shows through
         // and the bright rim and sheen keep it glossy.
         Media::AcrylicBrush b;
         b.BackgroundSource(Media::AcrylicBackgroundSource::HostBackdrop);
@@ -2215,6 +2249,12 @@ Media::Brush MakeRimBrush(DockCtx* c) {
         b.GradientStops().Append(Stop({0x78, 0xFF, 0xFF, 0xFF}, 0));
         b.GradientStops().Append(Stop({0x38, 0xFF, 0xFF, 0xFF}, 0.5));
         b.GradientStops().Append(Stop({0x78, 0xFF, 0xFF, 0xFF}, 1));
+    } else if (g_widgetStyle == 2 && GlassIsClear() && g_s.material != DockMaterial::Solid) {
+        // Clear: the widgets' rim.
+        b.GradientStops().Append(Stop({0xA0, 0xFF, 0xFF, 0xFF}, 0));
+        b.GradientStops().Append(Stop({0x4C, 0xFF, 0xFF, 0xFF}, 0.4));
+        b.GradientStops().Append(Stop({0x4C, 0xFF, 0xFF, 0xFF}, 0.6));
+        b.GradientStops().Append(Stop({0x84, 0xFF, 0xFF, 0xFF}, 1));
     } else if (GlassIsClear() && g_s.material != DockMaterial::Solid) {
         // Clear glass lives on its edges.
         b.GradientStops().Append(Stop({0xC8, 0xFF, 0xFF, 0xFF}, 0));
@@ -2269,7 +2309,7 @@ Media::Brush MakeSheenBrush(DockCtx* c) {
         b.GradientStops().Append(Stop({0x00, 0xFF, 0xFF, 0xFF}, 0.50));
         b.GradientStops().Append(Stop({0x00, 0xFF, 0xFF, 0xFF}, 0.72));
         b.GradientStops().Append(
-            Stop({(uint8_t)(light ? 0x30 : 0x1C), 0xFF, 0xFF, 0xFF}, 1));
+            Stop({0x1C, 0xFF, 0xFF, 0xFF}, 1));
         return b;
     }
     b.GradientStops().Append(Stop(
@@ -2325,17 +2365,35 @@ void SetCanvasRect(FrameworkElement const& e, double l, double t, double w, doub
 
 // Leopard's Dock: a glass shelf in perspective. The icons stand on it and are
 // reflected in it.
-Shapes::Polygon MakeShelf() {
+Media::Brush MakeShelfBrush() {
+    // Solid over the wallpaper's own color, like the glass of the other models.
+    double wall[3]{};
+    for (auto& w : g_wallStrip) {
+        for (int i = 0; i < 3; i++) {
+            wall[i] += (w >> (16 - 8 * i) & 255) / (double)kWallStrip;
+        }
+    }
     Media::LinearGradientBrush b;
     b.StartPoint({0, 0});
     b.EndPoint({0, 1});
     for (auto [a, v, at] : {std::tuple{0x60, 0xF0, 0.0}, {0x6C, 0xF0, 0.78}, {0x8C, 0xF6, 0.84},
                             {0x8C, 0xF6, 0.90}, {0x50, 0xD0, 0.945}, {0xE4, 0xFF, 0.95},
                             {0xE4, 0xFF, 1.0}}) {
-        b.GradientStops().Append(Stop({(uint8_t)a, (uint8_t)v, (uint8_t)v, (uint8_t)v}, at));
+        const int alpha = a, value = v;
+        auto over = [&](int i) {
+            return (uint8_t)std::lround(wall[i] + (value - wall[i]) * alpha / 255);
+        };
+        const uint8_t c = (uint8_t)v;
+        b.GradientStops().Append(Stop(
+            g_wallSeen ? wu::Color{0xFF, over(0), over(1), over(2)} : wu::Color{(uint8_t)a, c, c, c},
+            at));
     }
+    return b;
+}
+
+Shapes::Polygon MakeShelf() {
     Shapes::Polygon p;
-    p.Fill(b);
+    p.Fill(MakeShelfBrush());
     p.IsHitTestVisible(false);
     return p;
 }
@@ -2425,6 +2483,9 @@ void ApplyMaterials(DockCtx* c) {
         static const uint8_t lite[] = {0x1C, 0x10, 0x08, 0x03};
         c->shadows[i].BorderBrush(Media::SolidColorBrush(
             {(c->light || GlassIsClear() ? lite : dark)[i], 0x00, 0x00, 0x00}));
+    }
+    if (c->shelf) {
+        c->shelf.Fill(MakeShelfBrush());
     }
     if (c->separator) {
         c->separator.Fill(MakeSeparatorBrush(c));
@@ -4740,8 +4801,9 @@ bool SetupCtx(DockCtx* c, XamlRoot const& xamlRoot) {
                 }
 
                 bool light = GlassIsAdaptive() ? c->adaptLight : GlassIsLight();
-                if (light != c->light) {
+                if (light != c->light || c->wallSeen != g_wallSeen) {
                     c->light = light;
+                    c->wallSeen = g_wallSeen;
                     ApplyMaterials(c);
                 }
                 if (auto fill = c->bgFill.get(); fill && fill.Opacity() != 0) {
@@ -8854,6 +8916,21 @@ void MeasureWallpaper() {
     g_wallHue = hue(0) << 16 | hue(1) << 8 | hue(2);
     g_wallBright = (sum[0] * 0.3 + sum[1] * 0.59 + sum[2] * 0.11) / (W * H) > 150;
     g_wallTopBright = top > 150;
+    // Behind the Dock: the lowest rows, the middle 60% of the width.
+    for (int i = 0; i < kWallStrip; i++) {
+        double c[3]{};
+        const int x = (int)std::lround(W * (0.2 + 0.6 * i / (kWallStrip - 1)));
+        for (int y = H - 2; y < H; y++) {
+            Gdiplus::Color p;
+            to.GetPixel(std::min(x, W - 1), y, &p);
+            c[0] += p.GetR() / 2.0;
+            c[1] += p.GetG() / 2.0;
+            c[2] += p.GetB() / 2.0;
+        }
+        g_wallStrip[i] = (uint32_t)std::lround(c[0]) << 16 | (uint32_t)std::lround(c[1]) << 8 |
+                         (uint32_t)std::lround(c[2]);
+    }
+    ++g_wallSeen;
 }
 
 void UpdateWidgets(WidgetsState* ws, bool force) {
@@ -9288,6 +9365,9 @@ std::wstring LowerStr(std::wstring v) {
     return v;
 }
 
+extern std::mutex g_spotIconLock;
+void SpotWarm();
+
 void SpotLoadApps() {
     const ULONGLONG now = GetTickCount64();
     if (!g_spot.apps.empty() && now - g_spot.appsTick < 5 * 60 * 1000) {
@@ -9333,10 +9413,16 @@ void SpotLoadApps() {
     // Only the first of a name is shown: ours before the one Windows has.
     auto theirs = [](SpotApp const& a) { return a.target.find(L"\\Macam Mac\\") == a.target.npos; };
     std::sort(apps.begin(), apps.end(), [&](SpotApp const& a, SpotApp const& b) {
-        return a.lower != b.lower ? a.lower < b.lower : theirs(a) < theirs(b);
+        return std::tuple(a.lower, theirs(a), a.target) < std::tuple(b.lower, theirs(b), b.target);
     });
     g_spot.apps = std::move(apps);
     g_spot.appsTick = now;
+    // An app without a logo may have got one.
+    {
+        std::lock_guard<std::mutex> lock(g_spotIconLock);
+        std::erase_if(g_spot.icons, [](auto const& i) { return !i.second || i.second->blank; });
+    }
+    SpotWarm();
 }
 
 std::wstring SiriClean(std::wstring q);
@@ -10441,25 +10527,226 @@ void SiriOrb(WPaint& w, float cx, float cy, float d, float phase) {
                      (d - 0.8f) * w.s);
 }
 
-std::shared_ptr<HdIcon> SpotIcon(std::wstring const& target) {
-    auto it = g_spot.icons.find(target);
-    if (it != g_spot.icons.end()) {
-        return it->second;
+// An icon as 12x12 averages of its drawn part. Small icons come from Windows inside
+// a thin frame: that isn't part of the drawing.
+std::vector<uint8_t> IconPrint(HdIcon const& ic) {
+    int l = 0, t = 0, r = ic.w, b = ic.h;
+    auto alpha = [&](int x, int y) { return ic.px[((size_t)y * ic.w + x) * 4 + 3] > 16; };
+    auto shrink = [&] {
+        int x0 = r, y0 = b, x1 = l, y1 = t;
+        for (int y = t; y < b; y++) {
+            for (int x = l; x < r; x++) {
+                if (alpha(x, y)) {
+                    x0 = std::min(x0, x), x1 = std::max(x1, x + 1);
+                    y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
+                }
+            }
+        }
+        l = x0, t = y0, r = x1, b = y1;
+        return r - l >= 12 && b - t >= 12;
+    };
+    if (ic.failed || !shrink()) {
+        return {};
     }
-    if (g_spot.icons.size() > 300) {
-        g_spot.icons.clear();
+    const int in = 4;
+    bool framed = r - l > 4 * in && b - t > 4 * in;
+    for (int x = l + in; x < r - in && framed; x++) {
+        framed = !alpha(x, t + in) && !alpha(x, b - 1 - in);
+    }
+    for (int y = t + in; y < b - in && framed; y++) {
+        framed = !alpha(l + in, y) && !alpha(r - 1 - in, y);
+    }
+    if (framed) {
+        l += in, t += in, r -= in, b -= in;
+        if (!shrink()) {
+            return {};
+        }
+    }
+    const int N = 12;
+    std::vector<uint8_t> out;
+    for (int j = 0; j < N; j++) {
+        for (int i = 0; i < N; i++) {
+            const int x0 = l + (r - l) * i / N, x1 = l + (r - l) * (i + 1) / N;
+            const int y0 = t + (b - t) * j / N, y1 = t + (b - t) * (j + 1) / N;
+            for (int k = 0; k < 4; k++) {
+                int sum = 0;
+                for (int y = y0; y < y1; y++) {
+                    for (int x = x0; x < x1; x++) {
+                        sum += ic.px[((size_t)y * ic.w + x) * 4 + k];
+                    }
+                }
+                out.push_back((uint8_t)(sum / ((x1 - x0) * (y1 - y0))));
+            }
+        }
+    }
+    return out;
+}
+
+// The mean difference per value (0..255) of two prints.
+int PrintGap(std::vector<uint8_t> const& a, std::vector<uint8_t> const& b) {
+    if (a.empty() || a.size() != b.size()) {
+        return 255;
+    }
+    int sum = 0;
+    for (size_t i = 0; i < a.size(); i++) {
+        sum += std::abs(a[i] - b[i]);
+    }
+    return sum / (int)a.size();
+}
+
+// The logo inside a program or icon file.
+bool FileIcon(PCWSTR file, int id, HdIcon& ic) {
+    HICON hi = nullptr;
+    if (PrivateExtractIconsW(file, id, kHdIconPx, kHdIconPx, &hi, nullptr, 1, 0) != 1 || !hi) {
+        return false;
+    }
+    ICONINFO ii{};
+    if (GetIconInfo(hi, &ii)) {
+        ic.w = ic.h = kHdIconPx;
+        ic.px.resize((size_t)ic.w * ic.h * 4);
+        BITMAPINFO bi{};
+        bi.bmiHeader = {sizeof(bi.bmiHeader), ic.w, -ic.h, 1, 32, BI_RGB};
+        HDC dc = GetDC(nullptr);
+        ic.failed = !ii.hbmColor ||
+                    GetDIBits(dc, ii.hbmColor, 0, ic.h, ic.px.data(), &bi, DIB_RGB_COLORS) != ic.h;
+        ReleaseDC(nullptr, dc);
+        DeleteObject(ii.hbmColor);
+        DeleteObject(ii.hbmMask);
+        for (size_t i = 0; i < ic.px.size(); i += 4) {
+            for (int k = 0; k < 3; k++) {
+                ic.px[i + k] = (uint8_t)(ic.px[i + k] * ic.px[i + 3] / 255);
+            }
+        }
+        ic.print = IconPrint(ic);
+    }
+    DestroyIcon(hi);
+    return !ic.print.empty();
+}
+
+// Whether it is what Windows draws for a program or file without a logo of its own.
+bool IconIsBlank(std::vector<uint8_t> const& print) {
+    [[clang::no_destroy]] static const std::vector<std::vector<uint8_t>> kBlank = [] {
+        std::vector<std::vector<uint8_t>> all;
+        WCHAR dll[MAX_PATH];
+        ExpandEnvironmentStringsW(L"%SystemRoot%\\System32\\imageres.dll", dll, MAX_PATH);
+        for (int id : {-2, -15}) {  // The empty sheet and the plain program window.
+            HdIcon ic;
+            if (FileIcon(dll, id, ic)) {
+                all.push_back(ic.print);
+            }
+        }
+        return all;
+    }();
+    for (auto& b : kBlank) {
+        if (PrintGap(print, b) <= 10) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The program behind a Start entry.
+std::wstring AppLinkTarget(std::wstring const& target) {
+    static const GUID kItem2 = {0x7e9fb0d3, 0x919f, 0x4307, {0xab, 0x2e, 0x9b, 0x18, 0x60, 0x31, 0x0c, 0x93}};
+    static const PROPERTYKEY kTarget = {
+        {0xb9b4b3fc, 0x2b51, 0x4a42, {0xb5, 0xd8, 0x32, 0x41, 0x46, 0xaf, 0xcf, 0x25}}, 2};
+    std::wstring out;
+    IShellItem2* item = nullptr;
+    if (SUCCEEDED(SHCreateItemFromParsingName((L"shell:AppsFolder\\" + target).c_str(), nullptr, kItem2,
+                                              (void**)&item)) &&
+        item) {
+        PWSTR v = nullptr;
+        if (SUCCEEDED(item->GetString(kTarget, &v)) && v) {
+            out = v;
+        }
+        CoTaskMemFree(v);
+        item->Release();
+    }
+    return out;
+}
+
+// The icons are loaded ahead by a thread of their own (see SpotWarm).
+std::mutex g_spotIconLock;
+
+std::shared_ptr<HdIcon> SpotIcon(std::wstring const& target) {
+    int look = 0, mac = 1;
+    OwnSetting(L"iconStyle", &look);
+    OwnSetting(L"macIcons", &mac);
+    look = look * 2 + mac;
+    {
+        std::lock_guard<std::mutex> lock(g_spotIconLock);
+        static int seen = -1;
+        if (seen != look || g_spot.icons.size() > 300) {
+            seen = look;
+            g_spot.icons.clear();
+        }
+        auto it = g_spot.icons.find(target);
+        if (it != g_spot.icons.end()) {
+            return it->second;
+        }
     }
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::shared_ptr<HdIcon> ic;
     try {
         ic = LoadHdIcon(target);
+        if (!ic->mac) {
+            ic->print = IconPrint(*ic);
+            std::wstring link = AppLinkTarget(target), low = LowerStr(link);
+            WCHAR win[MAX_PATH] = L"";
+            GetWindowsDirectoryW(win, MAX_PATH);
+            ic->windows = low.starts_with(LowerStr(win) + L"\\") || low.starts_with(L"::{");
+            for (PCWSTR p : {L"microsoftwindows.", L"microsoft.windows.", L"windows.", L"microsoft.sechealthui",
+                             L"microsoft.xboxgamingoverlay", L"microsoftcorporationii.quickassist"}) {
+                ic->windows = ic->windows || LowerStr(target).starts_with(p);
+            }
+            if (ic->print.empty() || IconIsBlank(ic->print)) {
+                // Windows sometimes gives an empty picture for an app that has a logo
+                // (after an update): then the one inside the program.
+                auto own = std::make_shared<HdIcon>();
+                if (!link.empty() && FileIcon(link.c_str(), 0, *own) && !IconIsBlank(own->print)) {
+                    own->windows = ic->windows;
+                    ic = own;
+                } else {
+                    ic->blank = true;
+                    ic->noLogo = !link.empty();  // A Store app's comes later.
+                }
+            }
+        }
     } catch (...) {
     }
     if (SUCCEEDED(co)) {
         CoUninitialize();
     }
+    std::lock_guard<std::mutex> lock(g_spotIconLock);
     g_spot.icons[target] = ic;
     return ic;
+}
+
+[[clang::no_destroy]] ModThread g_spotThread;
+std::atomic<bool> g_spotStop{false}, g_spotBusy{false};
+
+// Loads the logos of all apps, so that Launchpad opens at once.
+void SpotWarm() {
+    if (g_spotBusy) {
+        return;
+    }
+    g_spotThread.join();
+    std::vector<std::wstring> all;
+    for (auto const& a : g_spot.apps) {
+        all.push_back(a.target);
+    }
+    g_spotStop = false;
+    g_spotBusy = true;
+    g_spotThread.start([all = std::move(all)] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        for (auto const& t : all) {
+            if (g_spotStop) {
+                break;
+            }
+            SpotIcon(t);
+        }
+        g_spotBusy = false;
+    });
 }
 
 const float kSiriReplyH = 74;
@@ -11223,7 +11510,7 @@ bool LpTidyHidden(std::wstring const& n) {
         L"node.js command prompt", L"uninstall node.js", L"git cmd", L"git gui", L"pydoc (python 3.14)",
         L"python install manager", L"wsl settings", L"odbc data sources (32-bit)", L"photo viewer",
         L"screen sharing", L"microsoft store", L"file explorer", L"narrator", L"task manager",
-        L"windows media player legacy", L"get started", L"what is new in the latest version",
+        L"windows media player legacy", L"get started", L"microsoft edge", L"command prompt", L"what is new in the latest version",
         L"sticky notes (new)", L"microsoft defender"};
     static const wchar_t* const kStarts[] = {L"developer command prompt", L"developer powershell",
                                              L"x64 native tools", L"x86 native tools",
@@ -11246,15 +11533,28 @@ void LpFilter() {
     g_over.shown.clear();
     const std::wstring lq = LowerStr(SiriTrim(g_over.query));
     std::unordered_set<std::wstring> seen;
-    for (int i = 0; i < (int)g_spot.apps.size(); i++) {
-        auto const& a = g_spot.apps[i];
-        if ((!lq.empty() && a.lower.find(lq) == std::wstring::npos) ||
-            (g_over.kind && LpKindOf(a.lower) != g_over.kind) || (lq.empty() && LpTidyHidden(a.lower)) ||
-            !seen.insert(a.lower).second) {
-            continue;
+    std::set<std::vector<uint8_t>> logos;
+    // Ours first: of two apps with one logo the first is shown.
+    for (bool ours : {true, false}) {
+        for (int i = 0; i < (int)g_spot.apps.size(); i++) {
+            auto const& a = g_spot.apps[i];
+            if ((a.target.find(L"\\Macam Mac\\") != a.target.npos) != ours ||
+                (!lq.empty() && a.lower.find(lq) == std::wstring::npos) ||
+                (g_over.kind && LpKindOf(a.lower) != g_over.kind) ||
+                (lq.empty() && LpTidyHidden(a.lower)) || seen.contains(a.lower)) {
+                continue;
+            }
+            // Nothing without a logo; on the pages no logo twice and none of Windows' own.
+            auto ic = SpotIcon(a.target);
+            if (!ic || ic->noLogo ||
+                (lq.empty() && !ic->blank && (ic->windows || !logos.insert(ic->px).second))) {
+                continue;
+            }
+            seen.insert(a.lower);
+            g_over.shown.push_back(i);
         }
-        g_over.shown.push_back(i);
     }
+    std::sort(g_over.shown.begin(), g_over.shown.end());
     if (lq.empty()) {
         // Kind by kind (the order of the pills), and one sort of app together.
         std::stable_sort(g_over.shown.begin(), g_over.shown.end(), [](int a, int b) {
@@ -12667,8 +12967,38 @@ Gdiplus::RectF LockEyeRect() {
     return Gdiplus::RectF(f.X + f.Width - f.Height - 34, f.Y + 4, 32, f.Height - 8);
 }
 
+// The desktop itself is locked too, once a face was taught: after signing in, unlocking
+// or waking up it opens with Face ID or App Lock's password. Cancel goes to Windows'
+// own lock, whose password then is enough, so nobody is ever locked out.
+const wchar_t kDeskKey[] = L"desktop";
+bool g_deskCancel = false;   // Windows' lock was asked for by Cancel.
+bool g_winLocked = false;
+bool DeskLocked() { return g_lock.hwnd && g_lock.key == kDeskKey; }
+
+// Whether this sign-in passed already. The key is gone after signing out, so only
+// a restart of Explorer finds it.
+bool DeskPassed(int set = -1) {
+    HKEY k = nullptr;
+    DWORD v = 0, n = sizeof(v);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\MacamMac\\Session", 0, nullptr,
+                        REG_OPTION_VOLATILE, KEY_READ | KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS) {
+        return true;
+    }
+    if (set >= 0) {
+        v = set;
+        RegSetValueExW(k, L"passed", 0, REG_DWORD, (BYTE*)&v, sizeof(v));
+    } else {
+        RegQueryValueExW(k, L"passed", nullptr, nullptr, (BYTE*)&v, &n);
+    }
+    RegCloseKey(k);
+    return v != 0;
+}
+
 Gdiplus::RectF LockCancelRect() {
     auto f = LockField();
+    if (g_lock.key == kDeskKey) {
+        return Gdiplus::RectF(f.X + 20, f.Y + 78, 240, 30);
+    }
     return Gdiplus::RectF(f.X + 70, f.Y + 78, 140, 30);
 }
 
@@ -12851,13 +13181,16 @@ void LockFaceIdStop() {
     }
 }
 
+bool FaceTaught() {
+    wchar_t data[MAX_PATH] = L"";
+    return GetEnvironmentVariableW(L"APPDATA", data, MAX_PATH) &&
+           GetFileAttributesW((std::wstring(data) + L"\\Macam Mac\\faces.dat").c_str()) !=
+               INVALID_FILE_ATTRIBUTES;
+}
+
 void LockFaceIdStart() {
     LockFaceIdStop();
-    wchar_t data[MAX_PATH] = L"";
-    if (!g_lock.hwnd || GetTickCount64() < g_lock.waitUntil ||
-        !GetEnvironmentVariableW(L"APPDATA", data, MAX_PATH) ||
-        GetFileAttributesW((std::wstring(data) + L"\\Macam Mac\\faces.dat").c_str()) ==
-            INVALID_FILE_ATTRIBUTES) {
+    if (!g_lock.hwnd || GetTickCount64() < g_lock.waitUntil || !FaceTaught()) {
         g_lock.face = 0;
         FaceNotchEnd();
         return;
@@ -13049,8 +13382,9 @@ void LockPaint(HDC dc) {
     if (g_lock.hoverCancel) {
         WGlass(w, c.X, c.Y, c.Width, c.Height, c.Height / 2, Color(40, 255, 255, 255));
     }
-    WText(w, Tr(L"Cancel", L"Batal"), c.X, c.Y, c.Width, c.Height, 11, FontStyleRegular, kWDim,
-          1);
+    WText(w, g_lock.key == kDeskKey ? Tr(L"Use Windows password", L"Pakai kata sandi Windows")
+                                    : Tr(L"Cancel", L"Batal"),
+          c.X, c.Y, c.Width, c.Height, 11, FontStyleRegular, kWDim, 1);
     Graphics out(dc);
     out.SetCompositingMode(CompositingModeSourceCopy);
     out.DrawImage(&buf, 0, 0);
@@ -13106,6 +13440,11 @@ void LockClose(bool unlocked, bool quit = false) {
     if (!g_lock.hwnd) {
         return;
     }
+    const bool desk = g_lock.key == kDeskKey;
+    if (desk && !unlocked && !g_winLocked) {
+        g_deskCancel = LockWorkStation();  // Stays until Windows is locked.
+        return;
+    }
     HWND h = g_lock.hwnd;
     LockFaceIdStop();
     if (g_lock.face != 3) {
@@ -13116,7 +13455,12 @@ void LockClose(bool unlocked, bool quit = false) {
     SecureZeroMemory(g_lock.typed.data(), g_lock.typed.size() * sizeof(wchar_t));
     g_lock.typed.clear();
     g_lock.reveal = false;
-    if (unlocked) {
+    if (desk) {
+        if (unlocked) {
+            DeskPassed(1);
+        }
+        DestroyWindow(h);
+    } else if (unlocked) {
         const ULONGLONG now = GetTickCount64();
         auto& o = g_lock.open[g_lock.key];
         o.front = o.seen = now;
@@ -13243,6 +13587,10 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (fg && !IsWindowVisible(fg) && g_lock.focusWaits++ < 15) {
                     // Not shown yet: can't tell whose it is. Look again shortly.
                     SetTimer(hwnd, kLockFocusTimer, 100, nullptr);
+                    return 0;
+                }
+                if (DeskLocked()) {
+                    LockTakeFocus();
                     return 0;
                 }
                 DWORD fpid = 0;
@@ -13637,6 +13985,9 @@ std::wstring LockFaceExe(std::wstring const& exe) {
 
 void LockShow(HWND target, std::wstring const& key, std::wstring const& exe, DWORD pid,
               bool store) {
+    if (DeskLocked()) {
+        return;
+    }
     if (g_lock.hwnd) {
         if (key == g_lock.key) {
             // Same app (its splash screen, then its main window...): keep asking.
@@ -13660,7 +14011,10 @@ void LockShow(HWND target, std::wstring const& key, std::wstring const& exe, DWO
     g_lock.reveal = false;
     g_lock.hoverEye = false;
     // Name and icon as Start shows the app (or else as the program says).
-    if (const LockFaceEntry* fe = LockFaceFind(target, pid, exe)) {
+    if (key == kDeskKey) {
+        g_lock.exe = MacDir() + L"Face ID.exe";
+        g_lock.name = Tr(L"This laptop", L"Laptop ini");
+    } else if (const LockFaceEntry* fe = LockFaceFind(target, pid, exe)) {
         g_lock.exe = fe->parse;
         g_lock.name = fe->name;
     } else {
@@ -13710,6 +14064,31 @@ void LockShow(HWND target, std::wstring const& key, std::wstring const& exe, DWO
     InvalidateRect(g_lock.hwnd, nullptr, FALSE);
 }
 
+void DeskLock() {
+    if (!FaceTaught() || g_winLocked || DeskLocked()) {
+        return;
+    }
+    if (g_lock.hwnd) {
+        LockClose(false);
+    }
+    DeskPassed(0);
+    LockShow(GetDesktopWindow(), kDeskKey, L"", 0, false);
+}
+
+// Windows' own lock came up or was opened.
+void DeskSession(bool locked) {
+    g_winLocked = locked;
+    if (locked) {
+        if (DeskLocked()) {
+            LockClose(false);
+        }
+    } else if (std::exchange(g_deskCancel, false)) {
+        DeskPassed(1);
+    } else {
+        DeskLock();
+    }
+}
+
 void AppLockCheck(HWND fg) {
     {
         wchar_t c[64] = L"";
@@ -13718,7 +14097,7 @@ void AppLockCheck(HWND fg) {
         }
         LockLog(L"check fg=%p cls=%s lockwnd=%p", fg, c, g_lock.hwnd);
     }
-    if (!g_s.appLock || g_s.appLockPassword.empty() || !fg || fg == g_lock.hwnd) {
+    if (!g_s.appLock || g_s.appLockPassword.empty() || !fg || fg == g_lock.hwnd || DeskLocked()) {
         return;
     }
     std::wstring exe;
@@ -17890,6 +18269,16 @@ LRESULT CALLBACK ClockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             return 0;
+        case WM_WTSSESSION_CHANGE:
+            if (wp == WTS_SESSION_LOCK || wp == WTS_SESSION_UNLOCK) {
+                DeskSession(wp == WTS_SESSION_LOCK);
+            }
+            return 0;
+        case WM_POWERBROADCAST:
+            if (wp == PBT_APMRESUMEAUTOMATIC) {
+                DeskLock();
+            }
+            return TRUE;
         case WM_DISPLAYCHANGE:
         case WM_DPICHANGED:
         case WM_SETTINGCHANGE:
@@ -21771,6 +22160,15 @@ void ClockThreadProc() {
         AppLockCheck(GetForegroundWindow());
     }
     g_shellReady = true;
+    WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+    if (!DeskPassed()) {
+        DeskLock();
+    }
+    // Once the start is over: the logos for Launchpad.
+    const UINT_PTR warmTimer = SetTimer(nullptr, 0, 15000, [](HWND, UINT, UINT_PTR id, DWORD) {
+        KillTimer(nullptr, id);
+        SpotLoadApps();
+    });
     SetTimer(hwnd, 1, 1000, nullptr);
     DiagLog(L"Clock: ready (clock=%d widgets=%d)", g_s.desktopClock, g_widgets != nullptr);
     MSG msg;
@@ -21789,6 +22187,10 @@ void ClockThreadProc() {
     if (moveHook) {
         UnhookWinEvent(moveHook);
     }
+    KillTimer(nullptr, warmTimer);
+    WTSUnRegisterSessionNotification(hwnd);
+    g_spotStop = true;
+    g_spotThread.join();
     StopLiveStatus();
     MenuBarRemoveAppBar(&ws);
     g_widgets = nullptr;
