@@ -1,4 +1,5 @@
 apps/out/
+apps/lib/
 mods/third-party/out/
 voice/.venv/
 voice/gemini-key.txt

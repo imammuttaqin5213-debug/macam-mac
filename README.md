@@ -39,6 +39,7 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 - Dock, menu bar, Dynamic Island, Control Center, Spotlight, Launchpad, desktop clock and widgets.
 - 33 apps that work with the real PC: your files, processes, disks, fonts, printers, sound devices and settings.
 - Weather follows the location of the PC it runs on, and Clock follows its time zone.
+- Music shows covers everywhere and opens YouTube Music inside itself for full songs, with its adverts. The buttons of Music steer it.
 - Open and upload dialogs show Finder.
 - The boxes that Windows shows itself (volume, quick settings, notifications, menus) take the colours of the widgets. The emoji and clipboard panel keeps its own look.
 - App Lock, window buttons on the left, the genie animation and translucent windows.
@@ -110,7 +111,7 @@ Weather asks Windows for the location. It rounds the coordinates to two decimals
 .\apps\build.ps1
 ```
 
-It uses the C# compiler that comes with Windows (.NET Framework 4.8). The apps go to `apps\out`. Each app checks itself with `--shots=<folder>`: it saves pictures of its screens there and prints `errors 0` when every check passes.
+It uses the C# compiler that comes with Windows (.NET Framework 4.8). For Music it also downloads Microsoft's WebView2 library, a fixed version from nuget.org, and checks it. The apps go to `apps\out`. Each app checks itself with `--shots=<folder>`: it saves pictures of its screens there and prints `errors 0` when every check passes.
 
 ## The two catalog mods
 
@@ -133,4 +134,4 @@ The changes:
 
 ## License
 
-GPL-3.0 for this repository's own code. MacOS Minimize Animation is MIT; Translucent Windows keeps its author's terms. The two styler mods are GPL-3.0 by m417z and are downloaded from the official catalog.
+GPL-3.0 for this repository's own code. The WebView2 library is by Microsoft (BSD licence) and is downloaded, not included. MacOS Minimize Animation is MIT; Translucent Windows keeps its author's terms. The two styler mods are GPL-3.0 by m417z and are downloaded from the official catalog.

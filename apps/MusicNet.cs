@@ -79,6 +79,17 @@ static class Hits
         if (w == "free") return Shared(Text("https://api.audius.co/v1/tracks/trending?app_name=MacamMusic&limit=100&time=week" + (q == "" ? "" : "&genre=" + Esc(q)), 6)); if (w == "freefind") return Shared(Text("https://api.audius.co/v1/tracks/search?app_name=MacamMusic&query=" + Esc(q), 24));
         if (w == "radio") return Stations(Text("https://all.api.radio-browser.info/json/stations/search?hidebroken=true&order=clickcount&reverse=true&limit=40&" + q, 24)); throw new ArgumentException(src);
     }
+    // Some songs of a list, for the picture on its card: a mix asks for its first artist only. The catalog sometimes wants a pause.
+    public static List<Song> Faces(string src)
+    {
+        for (int n = 0; ; n++) { try { return Songs(src.StartsWith("mix:") ? src.Split('|')[0] : src); } catch (WebException) { if (n == 3) return new List<Song>(); } System.Threading.Thread.Sleep(15000); }
+    }
+    // The cards have threads of their own, so that a page's songs never wait for them. The newest cards go first.
+    static System.Collections.Concurrent.BlockingCollection<Action> cards;
+    public static void Card(Action a)
+    {
+        if (cards == null) { cards = new System.Collections.Concurrent.BlockingCollection<Action>(new System.Collections.Concurrent.ConcurrentStack<Action>()); for (int i = 0; i < 3; i++) new System.Threading.Thread(() => { foreach (var x in cards.GetConsumingEnumerable()) try { x(); } catch (Exception e) { App.Log(e); } }) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal }.Start(); } cards.Add(a);
+    }
     public static List<Disc> Discs(string src)
     {
         int c = src.IndexOf(':'); string w = src.Substring(0, c), q = src.Substring(c + 1);

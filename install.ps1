@@ -91,6 +91,7 @@ try {
     $apps = Get-ChildItem "$Src\apps\out\*.exe"; if ($apps.Count -lt 33) { throw "Building the apps failed: $($apps.Count) of 33" }
     Get-Process | Where-Object { $_.Path -like "$dst\*" } | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(6000) }
     $apps | Copy-Item -Destination $dst -Force
+    Copy-Item "$Src\apps\out\*.dll" $dst -Force   # Microsoft's web view, for YouTube Music in Music.
     Copy-Item "$Src\icons\*.png", "$Src\icons\map.txt" "$dst\icons" -Force
     foreach ($d in 'dark', 'clear', 'tinted') { Copy-Item "$Src\icons\$d" "$dst\icons" -Recurse -Force }
     # Shortcuts, so that Start, search and Launchpad find them.

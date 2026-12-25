@@ -94,7 +94,7 @@ class MacWin : Window
     protected bool Fixed;                          // Its size can't be changed.
     readonly bool one;                             // One pane instead of a side and a page.
     readonly double sideW; readonly Border left, rim; readonly Border wall = new Border();
-    readonly Grid root = new Grid(), sheet = new Grid { Visibility = Visibility.Collapsed };
+    readonly Grid root = new Grid(), sheet = new Grid { Visibility = Visibility.Collapsed }; protected bool Asking { get { return sheet.Visibility == Visibility.Visible; } }
     protected DockPanel topRow; bool sideOff; double shift;
     bool light; Rect? unzoomed; Action onCancel;
     public const double Edge = 26;

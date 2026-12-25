@@ -17,10 +17,23 @@ $apps = @(
     @('Digital Color Meter', 'colormeter', 'Kit.cs', 'Extra.cs', 'ColorMeter.cs'), @('System Information', 'sysinfo', 'Kit.cs', 'Extra.cs', 'SysInfo.cs'), @('Disk Utility', 'diskutil', 'Kit.cs', 'Extra.cs', 'DiskUtil.cs'),
     @('Console', 'console', 'Kit.cs', 'Extra.cs', 'Console.cs'), @('Font Book', 'fontbook', 'Kit.cs', 'Extra.cs', 'FontBook.cs'), @('Grapher', 'grapher', 'Kit.cs', 'Extra.cs', 'Grapher.cs'),
     @('Contacts', 'contacts', 'Kit.cs', 'Extra.cs', 'Contacts.cs'), @('Journal', 'journal', 'Kit.cs', 'Extra.cs', 'Media.cs', 'Map.cs', 'Journal.cs'), @('Screenshot', 'screenshot', 'Kit.cs', 'Extra.cs', 'Screenshot.cs'),
-    @('Preview', 'preview', 'Kit.cs', 'Extra.cs', 'Media.cs', 'Preview.cs'), @('Photos', 'photos', 'Kit.cs', 'Extra.cs', 'Media.cs', 'Photos.cs'), @('QuickTime Player', 'quicktime', 'Kit.cs', 'Extra.cs', 'Media.cs', 'QuickTime.cs'), @('Music', 'music', 'Kit.cs', 'Extra.cs', 'Media.cs', 'MusicNet.cs', 'Music.cs'), @('Voice Memos', 'voicememos', 'Kit.cs', 'Extra.cs', 'Media.cs', 'VoiceMemos.cs'), @('Photo Booth', 'photobooth', 'Kit.cs', 'Extra.cs', 'Media.cs', 'PhotoBooth.cs'), @('Image Capture', 'imagecapture', 'Kit.cs', 'Extra.cs', 'Media.cs', 'ImageCapture.cs'),
+    @('Preview', 'preview', 'Kit.cs', 'Extra.cs', 'Media.cs', 'Preview.cs'), @('Photos', 'photos', 'Kit.cs', 'Extra.cs', 'Media.cs', 'Photos.cs'), @('QuickTime Player', 'quicktime', 'Kit.cs', 'Extra.cs', 'Media.cs', 'QuickTime.cs'), @('Music', 'music', 'Kit.cs', 'Extra.cs', 'Media.cs', 'MusicNet.cs', 'Tube.cs', 'Music.cs'), @('Voice Memos', 'voicememos', 'Kit.cs', 'Extra.cs', 'Media.cs', 'VoiceMemos.cs'), @('Photo Booth', 'photobooth', 'Kit.cs', 'Extra.cs', 'Media.cs', 'PhotoBooth.cs'), @('Image Capture', 'imagecapture', 'Kit.cs', 'Extra.cs', 'Media.cs', 'ImageCapture.cs'),
     @('Weather', 'weather', 'Kit.cs', 'Extra.cs', 'Media.cs', 'Map.cs', 'Weather.cs'), @('Freeform', 'freeform', 'Kit.cs', 'Extra.cs', 'Media.cs', 'Freeform.cs'), @('Print Center', 'printcenter', 'Kit.cs', 'Extra.cs', 'Media.cs', 'PrintCenter.cs'), @('Audio MIDI Setup', 'audiomidi', 'Kit.cs', 'Extra.cs', 'Media.cs', 'AudioMidi.cs'), @('Script Editor', 'scripteditor', 'Kit.cs', 'Extra.cs', 'Media.cs', 'ScriptEditor.cs'), @('ColorSync Utility', 'colorsync', 'Kit.cs', 'Extra.cs', 'Media.cs', 'ColorSync.cs'))
 foreach ($a in $apps | Where-Object { -not $Only -or $Only -contains $_[0] }) {
     $n = $a[0]; $src = @('Ui.cs', 'Sys.cs', 'Shell.cs') + $a[2..($a.Count - 1)] | ForEach-Object { "$here\$_" }
     if ($src | Where-Object { -not (Test-Path $_) }) { "missing sources for $n"; continue }
-    & "$net\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /warn:3 /nowarn:0649,1701 "/win32icon:$here\ico\$($a[1]).ico" "/win32manifest:$here\app.manifest" "/out:$here\out\$n.exe" "/resource:$here\Theme.xaml,Theme.xaml" $refs $src
+    $web = @()
+    if ($n -eq 'Music') {
+        # Microsoft's web view library (BSD licence), a fixed version from nuget.org, for YouTube Music.
+        $lib = "$here\lib"; $dlls = 'lib/net462/Microsoft.Web.WebView2.Core.dll', 'lib/net462/Microsoft.Web.WebView2.Wpf.dll', 'runtimes/win-x64/native/WebView2Loader.dll'
+        if ($dlls | Where-Object { -not (Test-Path "$lib\$(Split-Path $_ -Leaf)") }) {
+            New-Item -ItemType Directory -Force $lib | Out-Null; $z = "$lib\webview2.zip"; [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+            Invoke-WebRequest 'https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.4443.33' -OutFile $z -UseBasicParsing
+            if ((Get-FileHash $z).Hash -ne 'A570CB0767DB31C525040C4F889AA32CEDBD71FF92D5FC2E0E98B85F9530D44B') { Remove-Item $z; throw 'WebView2 download does not match' }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem; $a_ = [IO.Compression.ZipFile]::OpenRead($z)
+            try { foreach ($d in $dlls) { [IO.Compression.ZipFileExtensions]::ExtractToFile($a_.GetEntry($d), "$lib\$(Split-Path $d -Leaf)", $true) } } finally { $a_.Dispose() }; Remove-Item $z
+        }
+        Copy-Item "$lib\*.dll" "$here\out" -Force; $web = "/r:$lib\Microsoft.Web.WebView2.Core.dll", "/r:$lib\Microsoft.Web.WebView2.Wpf.dll"
+    }
+    & "$net\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /warn:3 /nowarn:0649,1701 "/win32icon:$here\ico\$($a[1]).ico" "/win32manifest:$here\app.manifest" "/out:$here\out\$n.exe" "/resource:$here\Theme.xaml,Theme.xaml" $refs $web $src
 }
