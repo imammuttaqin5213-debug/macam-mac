@@ -34,8 +34,8 @@ class TextEditWin : MacWin
         aligns = new[] { Tool(0xE8E4, "Align left", () => EditingCommands.AlignLeft.Execute(null, ed), 13), Tool(0xE8E3, "Center", () => EditingCommands.AlignCenter.Execute(null, ed), 13), Tool(0xE8E2, "Align right", () => EditingCommands.AlignRight.Execute(null, ed), 13), Tool("M2,4H14M2,7H14M2,10H14M2,13H14", "Justify", () => EditingCommands.AlignJustify.Execute(null, ed)) }; seg(aligns);
         li = Tool(0xE8FD, "Lists", () => K.Drop(li, Lists_()), 13); seg(new UIElement[] { li }); sp = Tool(0xE8E5, "Line spacing", () => K.Drop(sp, Spaces()), 13); space = U.T("1.0", 12.5); sp.Content = Mid(space); seg(new UIElement[] { sp }); hi = Tool(0xE7E6, "Highlight", () => { var v = ed.Selection.GetPropertyValue(TextElement.BackgroundProperty) as SolidColorBrush; Apply(TextElement.BackgroundProperty, v != null && v.Color == U.C(0xFFF07A) ? null : U.B(0xFFF07A)); }, 13); seg(new UIElement[] { hi }); DockPanel.SetDock(bar, System.Windows.Controls.Dock.Top); LeftSide.Children.Add(bar);
         findBar = new DockPanel { Margin = new Thickness(12, 0, 12, 7), Visibility = Visibility.Collapsed }; what = K.Field("", "Find", 190); with = K.Field("", "Replace with", 190); findBar.Children.Add(what); var fr = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 0) }; fr.Children.Add(Tool(0xE76B, "Previous", () => Seek(false), 11)); fr.Children.Add(Tool(0xE76C, "Next", () => Seek(true), 11)); findBar.Children.Add(fr); findBar.Children.Add(with); var rs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) }; rs.Children.Add(U.Btn("Replace", () => { if (string.Equals(ed.Selection.Text, what.Text, StringComparison.CurrentCultureIgnoreCase) && what.Text != "") ed.Selection.Text = with.Text; Seek(true); })); var ra = U.Btn("All", () => { int n = ReplaceAll(); Tell(n + (n == 1 ? " place replaced" : " places replaced"), ""); }); ra.Margin = new Thickness(6, 0, 0, 0); rs.Children.Add(ra); var dn = U.Btn("Done", () => Finder(false)); dn.Margin = new Thickness(6, 0, 0, 0); rs.Children.Add(dn); findBar.Children.Add(rs); DockPanel.SetDock(findBar, System.Windows.Controls.Dock.Top); LeftSide.Children.Add(findBar); what.PreviewKeyDown += (s, e) => { if (e.Key == Key.Enter) { Seek(true); e.Handled = true; } };
-        ed.Background = Brushes.White; ed.Foreground = Brushes.Black; ed.CaretBrush = Brushes.Black; ed.BorderThickness = new Thickness(0); ed.Padding = new Thickness(8, 6, 8, 12); ed.FontSize = 12; ed.FontFamily = new FontFamily(names[at]); ed.AcceptsTab = true; var tight = new Style(typeof(Paragraph)); tight.Setters.Add(new Setter(Block.MarginProperty, new Thickness(0))); ed.Resources[typeof(Paragraph)] = tight; ed.VerticalScrollBarVisibility = ScrollBarVisibility.Auto; AutomationProperties.SetName(ed, "Document"); SpellCheck.SetIsEnabled(ed, false);
-        ed.Document.PagePadding = new Thickness(0); page = new Border { CornerRadius = new CornerRadius(0, 0, 13, 13), Margin = new Thickness(1, 0, 1, 1), Padding = new Thickness(0, 0, 0, 8), Child = ed, Background = Brushes.White }; LeftSide.Children.Add(page);
+        ed.Background = Brushes.Transparent; Ink(null); U.Dyn(ed, System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, "Text"); DataObject.AddPastingHandler(ed, (s, e) => Dispatcher.BeginInvoke((Action)Natural)); ed.BorderThickness = new Thickness(0); ed.Padding = new Thickness(8, 6, 8, 12); ed.FontSize = 12; ed.FontFamily = new FontFamily(names[at]); ed.AcceptsTab = true; var tight = new Style(typeof(Paragraph)); tight.Setters.Add(new Setter(Block.MarginProperty, new Thickness(0))); ed.Resources[typeof(Paragraph)] = tight; ed.VerticalScrollBarVisibility = ScrollBarVisibility.Auto; AutomationProperties.SetName(ed, "Document"); SpellCheck.SetIsEnabled(ed, false);
+        ed.Document.PagePadding = new Thickness(0); page = new Border { CornerRadius = new CornerRadius(0, 0, 13, 13), Margin = new Thickness(1, 0, 1, 1), Padding = new Thickness(0, 0, 0, 8), Child = ed }; U.Dyn(page, Border.BackgroundProperty, "Win"); LeftSide.Children.Add(page);
         ed.TextChanged += (s, e) => { if (!quiet && !dirty) { dirty = true; Title_(); } }; ed.SelectionChanged += (s, e) => Sync(); ed.PreviewTextInput += Quotes; Closed += (s, e) => { if (voice != null) voice.Dispose(); };
         PreviewKeyDown += (s, e) => { if (Keyboard.Modifiers == ModifierKeys.Control) { if (e.Key == Key.S) { Save(false); e.Handled = true; } else if (e.Key == Key.O) { Open(); e.Handled = true; } else if (e.Key == Key.N) { New(); e.Handled = true; } else if (e.Key == Key.F) { Finder(true); e.Handled = true; } else if (e.Key == Key.P) { Print(); e.Handled = true; } else if (e.Key == Key.OemPlus || e.Key == Key.OemMinus) { Grow(e.Key == Key.OemPlus ? 1 : -1); e.Handled = true; } } else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.S) { Save(true); e.Handled = true; } };
         Closing += (s, e) => { if (!dirty || App.Testing) return; e.Cancel = true; Ask("Save changes to \"" + Short + "\"?", "Your changes will be lost if you don't save them.", "Save", () => { if (Save(false)) { dirty = false; Close(); } }, null, "Don't Save", () => { dirty = false; Close(); }); };
@@ -47,7 +47,26 @@ class TextEditWin : MacWin
     static bool Marked(string f) { return f.EndsWith(".rtf", StringComparison.OrdinalIgnoreCase); }
     // Plain text has no format bar and one even font, as on a Mac.
     void Mode(bool p) { plain = p; bar.Visibility = p ? Visibility.Collapsed : Visibility.Visible; ed.FontFamily = new FontFamily(p ? "Menlo, Cascadia Mono, Consolas" : "Helvetica, Arial"); if (p) { quiet = true; var r = new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd); r.ClearAllProperties(); quiet = false; } }
-    void Apply(DependencyProperty p, object v) { if (quiet) return; ed.Selection.ApplyPropertyValue(p, v); ed.Focus(); }
+    void Apply(DependencyProperty p, object v)
+    {
+        if (quiet) return; if (p == TextElement.BackgroundProperty && v != null) { var c = ed.Selection.GetPropertyValue(TextElement.ForegroundProperty) as SolidColorBrush; if (c != null && c.Color == ((SolidColorBrush)ed.Foreground).Color) ed.Selection.ApplyPropertyValue(TextElement.ForegroundProperty, Brushes.Black); }
+        ed.Selection.ApplyPropertyValue(p, v); if (p == TextElement.BackgroundProperty || p == TextElement.ForegroundProperty) Natural(); ed.Focus();
+    }
+    // The page is dark in Dark, like on a Mac: black text without a background of its own takes the page's ink.
+    // Files and paper always get black.
+    void Ink(Brush b) { if (b == null) U.Dyn(ed, Control.ForegroundProperty, "Text"); else ed.Foreground = b; }
+    void Natural()
+    {
+        bool was = quiet; quiet = true; try
+        {
+            for (var at = ed.Document.ContentStart; at != null; at = at.GetNextContextPosition(LogicalDirection.Forward))
+            {
+                var t = at.GetPointerContext(LogicalDirection.Forward) == TextPointerContext.ElementStart ? at.GetAdjacentElement(LogicalDirection.Forward) as TextElement : null; var c = t == null || t.Background != null ? null : t.ReadLocalValue(TextElement.ForegroundProperty) as SolidColorBrush;
+                if (c != null && Math.Max(c.Color.R, Math.Max(c.Color.G, c.Color.B)) < 40) t.ClearValue(TextElement.ForegroundProperty);
+            }
+        }
+        finally { quiet = was; }
+    }
     void Sync()
     {
         quiet = true; var f = ed.Selection.GetPropertyValue(TextElement.FontFamilyProperty) as FontFamily; if (f != null) { var i = ((System.Collections.Generic.List<string>)fonts.ItemsSource).IndexOf(f.Source); if (i >= 0) fonts.SelectedIndex = i; }
@@ -85,7 +104,7 @@ class TextEditWin : MacWin
         var d = new PrintDialog(); try { d.PrintQueue = new System.Printing.LocalPrintServer().GetPrintQueue("Microsoft Print to PDF"); } catch (System.Printing.PrintSystemException) { Tell("PDF isn't available", "Turn on Microsoft Print to PDF in Windows' optional features."); return; } Paper(d);
     }
     void Print() { var d = new PrintDialog(); if (d.ShowDialog() == true) Paper(d); }
-    void Paper(PrintDialog d) { U.Try(() => { using (var m = new MemoryStream()) { new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd).Save(m, DataFormats.XamlPackage); var f = new FlowDocument { PagePadding = new Thickness(64), ColumnWidth = 9999, FontFamily = ed.FontFamily, FontSize = ed.FontSize }; new TextRange(f.ContentStart, f.ContentEnd).Load(m, DataFormats.XamlPackage); f.PageWidth = d.PrintableAreaWidth; f.PageHeight = d.PrintableAreaHeight; d.PrintDocument(((IDocumentPaginatorSource)f).DocumentPaginator, Short); } }); }
+    void Paper(PrintDialog d) { U.Try(() => { using (var m = new MemoryStream()) { Ink(Brushes.Black); try { new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd).Save(m, DataFormats.XamlPackage); } finally { Ink(null); } var f = new FlowDocument { PagePadding = new Thickness(64), ColumnWidth = 9999, FontFamily = ed.FontFamily, FontSize = ed.FontSize }; new TextRange(f.ContentStart, f.ContentEnd).Load(m, DataFormats.XamlPackage); f.PageWidth = d.PrintableAreaWidth; f.PageHeight = d.PrintableAreaHeight; d.PrintDocument(((IDocumentPaginatorSource)f).DocumentPaginator, Short); } }); }
     void Finder(bool on) { findBar.Visibility = on ? Visibility.Visible : Visibility.Collapsed; if (on) { if (!ed.Selection.IsEmpty && ed.Selection.Text.Length < 80 && !ed.Selection.Text.Contains("\n")) what.Text = ed.Selection.Text; what.Focus(); what.SelectAll(); } else ed.Focus(); }
     TextRange Hit(TextPointer from, bool ahead)
     {
@@ -104,7 +123,7 @@ class TextEditWin : MacWin
         try
         {
             var len = new FileInfo(f).Length; if (len > 30000000) { Tell("The document is too large", "TextEdit opens files up to 30 MB."); return; } quiet = true; ed.Document.Blocks.Clear(); var r = new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd); Mode(!Marked(f)); quiet = true;
-            if (Marked(f)) using (var s = File.OpenRead(f)) r.Load(s, DataFormats.Rtf); else r.Text = Read(f);
+            if (Marked(f)) using (var s = File.OpenRead(f)) r.Load(s, DataFormats.Rtf); else r.Text = Read(f); Natural();
             file = f; dirty = false; Title_();
         }
         catch (Exception e) { Tell("The document can't be opened", e.Message); }
@@ -122,7 +141,7 @@ class TextEditWin : MacWin
     public void Write(string f)
     {
         var t = f + ".tmp"; var r = new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd);
-        using (var s = File.Create(t)) { if (!Marked(f)) { var b = new System.Text.UTF8Encoding(false).GetBytes(r.Text); s.Write(b, 0, b.Length); } else r.Save(s, DataFormats.Rtf); }
+        Ink(Brushes.Black); try { using (var s = File.Create(t)) { if (!Marked(f)) { var b = new System.Text.UTF8Encoding(false).GetBytes(r.Text); s.Write(b, 0, b.Length); } else r.Save(s, DataFormats.Rtf); } } finally { Ink(null); }
         if (File.Exists(f)) File.Replace(t, f, null); else File.Move(t, f);
     }
 
@@ -131,6 +150,7 @@ class TextEditWin : MacWin
         K.Must(Curl(' ', "\"") == "\u201C" && Curl('a', "\"") == "\u201D" && Curl('n', "'") == "\u2019", "smart quotes");
         ed.Document.Blocks.Clear(); ed.Document.Blocks.Add(new Paragraph(new Bold(new Run("Surat untuk Ibu"))) { FontSize = 24 }); ed.Document.Blocks.Add(new Paragraph(new Run("Halo, apa kabar? Ini ditulis di TextEdit."))); what.Text = "ini"; ed.CaretPosition = ed.Document.ContentStart; Seek(true); K.Must(ed.Selection.Text == "Ini", "find: " + ed.Selection.Text); with.Text = "Ini"; K.Must(ReplaceAll() == 1, "replace all"); ed.CaretPosition = ed.Document.ContentStart; Sync(); K.Must(face.SelectedIndex == 1, "face"); App.Shot(dir + "/textedit.png");
         var tmp = Path.Combine(Path.GetTempPath(), "macam-te-" + Guid.NewGuid().ToString("N")); Write(tmp + ".rtf"); Write(tmp + ".txt"); ed.Document.Blocks.Clear(); Load(tmp + ".rtf");
-        K.Must(new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd).Text.Contains("apa kabar"), "rtf again"); K.Must(File.ReadAllText(tmp + ".txt").Contains("Surat untuk Ibu"), "txt"); Load(tmp + ".txt"); K.Must(plain && bar.Visibility == Visibility.Collapsed && new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd).Text.StartsWith("Surat untuk Ibu"), "plain"); Finder(true); App.Shot(dir + "/textedit-plain.png"); Finder(false); File.Delete(tmp + ".rtf"); File.Delete(tmp + ".txt"); dirty = false;
+        K.Must(new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd).Text.Contains("apa kabar"), "rtf again"); K.Must(!File.ReadAllText(tmp + ".rtf").Contains("red242"), "a file keeps black text"); ed.SelectAll(); var got = ed.Selection.GetPropertyValue(TextElement.ForegroundProperty) as SolidColorBrush; K.Must(got != null && got.Color == ((SolidColorBrush)U.Res["Text"]).Color, "text takes the page's ink"); App.Shot(dir + "/textedit-again.png");
+        Apply(TextElement.BackgroundProperty, U.B(0xFFF07A)); got = ed.Selection.GetPropertyValue(TextElement.ForegroundProperty) as SolidColorBrush; K.Must(got != null && got.Color == Colors.Black, "black on a highlight"); Apply(TextElement.BackgroundProperty, null); got = ed.Selection.GetPropertyValue(TextElement.ForegroundProperty) as SolidColorBrush; K.Must(got != null && got.Color == ((SolidColorBrush)U.Res["Text"]).Color, "highlight off"); K.Must(File.ReadAllText(tmp + ".txt").Contains("Surat untuk Ibu"), "txt"); Load(tmp + ".txt"); K.Must(plain && bar.Visibility == Visibility.Collapsed && new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd).Text.StartsWith("Surat untuk Ibu"), "plain"); Finder(true); App.Shot(dir + "/textedit-plain.png"); Finder(false); File.Delete(tmp + ".rtf"); File.Delete(tmp + ".txt"); dirty = false;
     }
 }

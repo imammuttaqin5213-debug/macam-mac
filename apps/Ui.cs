@@ -33,29 +33,33 @@ static class U
     // look: 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
     public static void Theme(bool light, uint accent, bool glass, int look)
     {
-        Action<string, uint, byte> s = (k, c, a) => Res[k] = B(c, a); bool wall = glass && (look == 1 || look == 2);
-        Light = light; Look = look; s("Accent", accent, 255); Res["Gloss"] = Brushes.Transparent; s("SideCap", 0x6E7C8C, 255);
+        var r = new ResourceDictionary(); Action<string, uint, byte> s = (k, c, a) => r[k] = B(c, a); bool wall = glass && (look == 1 || look == 2);
+        Light = light; Look = look; s("Accent", accent, 255); r["Gloss"] = Brushes.Transparent; s("SideCap", 0x6E7C8C, 255);
+        s("KeyTop", light ? 0xC3C8CBu : 0x717576u, 255); s("KeyOn", light ? 0x9FA5A9u : 0x9A9D9Eu, 255); s("KeyDig", light ? 0xE3E6E8u : 0x464B4Eu, 255); s("KeyFn", light ? 0xD3D7DAu : 0x313437u, 255); s("KeyBox", light ? 0xE9EBEDu : 0x181B1Du, 255);   // Calculator.
         s("Text", light ? 0x1D1D1Fu : 0xF2F2F4u, 255); s("Text2", look == 3 && !RefDark ? 0x55555Au : light ? 0x7B7B80u : 0x9A9A9Fu, 255);
         s("Win", light ? 0xF2F2F4u : look == 2 ? 0x232425u : 0x1E1E1Eu, 255); s("SideBg", light ? SideTone : 0x242426u, wall && !light ? look == 1 ? (byte)150 : (byte)105 : (byte)255);
         s("Card", light ? 0xFFFFFFu : look == 2 ? 0x292A2Bu : 0x2C2C2Du, 255); s("Line", light ? 0x000000u : 0xFFFFFFu, light ? (byte)22 : (byte)20);
         s("Edge", light ? 0x000000u : 0xFFFFFFu, 38); s("Ctl", light ? 0x000000u : 0xFFFFFFu, light ? (byte)18 : (byte)30);
         s("Track", light ? 0x000000u : 0xFFFFFFu, light ? (byte)36 : (byte)52); s("Press", light ? 0x000000u : 0xFFFFFFu, 30);
         s("Menu", light ? 0xF7F7F9u : 0x333335u, 255); s("Bar", light ? 0x000000u : 0xFFFFFFu, 90);
+        s("Paper", light ? 0xFFFFFFu : 0x333335u, 255); s("Strip", light ? 0xF1F1F3u : look == 2 ? 0x292A2Bu : 0x2C2C2Du, 255); s("Odd", light ? 0x000000u : 0xFFFFFFu, 11); s("Land", light ? 0xFFFFFFu : 0x5A5A5Eu, 255); s("Night", 0x000000, light ? (byte)38 : (byte)90);
         if (light && !BlueSide && !GrayPage) { s("Win", 0xFFFFFF, 255); s("Card", 0xF4F4F6, 255); }   // Pages are white on macOS Tahoe, only System Settings is gray.
         if (WinTone != 0 && !light) s("Win", WinTone, 255); if (LightTone != 0 && light) s("Win", LightTone, 255);
-        bool blue = BlueSide || look == 3; Res["Sel"] = blue ? Res["Accent"] : light ? B(0x000000, 23) : Res["Track"]; Res["SelText"] = blue ? Brushes.White : Res["Text"]; s("Caps", light ? 0xFFFFFFu : 0x333335u, 255);
+        bool blue = BlueSide || look == 3; r["Sel"] = blue ? r["Accent"] : light ? B(0x000000, 23) : r["Track"]; r["SelText"] = blue ? Brushes.White : r["Text"]; s("Caps", light ? 0xFFFFFFu : 0x333335u, 255);
         s("Rim", light ? 0x000000u : 0xFFFFFFu, light ? (byte)13 : (byte)34);
         if (look == 2)
         {
             // Sequoia: flat toolbars, a light gray window and a darker sidebar.
-            Res["Caps"] = Res["Rim"] = Brushes.Transparent; if (light && LightTone == 0 && (BlueSide || GrayPage)) s("Win", 0xEDEDEC, 255); if (light) s("SideBg", 0xE1E0DF, 255);
+            r["Caps"] = r["Rim"] = Brushes.Transparent; if (light && LightTone == 0 && (BlueSide || GrayPage)) s("Win", 0xEDEDEC, 255); if (light) s("SideBg", 0xE1E0DF, 255);
         }
-        Res["WinTop"] = Res["Win"]; Res["SideTop"] = Res["SideBg"]; if (look != 3 || RefDark) return;   // An app that is always dark keeps its own colors.
+        r["WinTop"] = r["Win"]; r["SideTop"] = r["SideBg"]; if (look != 3 || RefDark) { Swap(r); return; }   // An app that is always dark keeps its own colors.
         // One gray title bar over the whole window, glossy blue for what is chosen, small gel buttons.
         uint pg = BlueSide || GrayPage ? 0xEDEDEDu : 0xFFFFFFu; s("Win", pg, 255); s("SideBg", 0xD6DDE5, 255); s("Edge", 0x000000, 90); s("Card", 0xF7F7F7, 255); s("Rim", 0x000000, 105); s("SelText", 0xFFFFFF, 255);
-        Res["WinTop"] = Bar(pg); Res["SideTop"] = Bar(0xD6DDE5); Res["Sel"] = Fall(0x4580C8, 0, 0x578ED2, .05, 0x1A57AD, 1); Res["Caps"] = Fall(0xFDFDFD, 0, 0xE4E4E4, .5, 0xD2D2D2, 1);
-        var gl = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(0xFFFFFF, 200), 0), new GradientStop(C(0xFFFFFF, 60), .44), new GradientStop(C(0xFFFFFF, 0), .55), new GradientStop(C(0xFFFFFF, 120), 1) }, 90); gl.Freeze(); Res["Gloss"] = gl;
+        r["WinTop"] = Bar(pg); r["SideTop"] = Bar(0xD6DDE5); r["Sel"] = Fall(0x4580C8, 0, 0x578ED2, .05, 0x1A57AD, 1); r["Caps"] = Fall(0xFDFDFD, 0, 0xE4E4E4, .5, 0xD2D2D2, 1);
+        var gl = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(0xFFFFFF, 200), 0), new GradientStop(C(0xFFFFFF, 60), .44), new GradientStop(C(0xFFFFFF, 0), .55), new GradientStop(C(0xFFFFFF, 120), 1) }, 90); gl.Freeze(); r["Gloss"] = gl; Swap(r);
     }
+    // All colors at once: one by one, a window with thousands of files looks through all of them for each color.
+    static void Swap(ResourceDictionary r) { var m = Res.MergedDictionaries; if (m.Count == 0) m.Add(r); else m[0] = r; }
     static Brush Fall(uint a, double x, uint b, double y, uint c, double z) { var g = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(a), x), new GradientStop(C(b), y), new GradientStop(C(c), z) }, 90); g.Freeze(); return g; }
     // The gray of a Leopard title bar over the first 54 points, the page's own color below it.
     static Brush Bar(uint page)
@@ -236,12 +240,15 @@ static class U
     }
     public static FrameworkElement Popup(string label, IEnumerable<string> items, int sel, Action<int> set, string sub = null) { return Row(label, Pop(items, sel, set), sub); }
 
+    // Moves a slider to where something is by now. Not a choice of the person, so nothing is set.
+    static bool showing;
+    public static void Show(Slider s, double max, double v) { showing = true; try { s.Maximum = max; s.Value = v; } finally { showing = false; } }
     // live: while dragging; otherwise once, on release.
     public static Slider Range(double min, double max, double v, Action<double> set, bool live, double width = 200)
     {
         var s = new Slider { Style = (Style)Res["Range"], Minimum = min, Maximum = max, Value = v, Width = width, SmallChange = (max - min) / 20, LargeChange = (max - min) / 10 };
         bool dirty = false; Action apply = () => { if (dirty) { dirty = false; Try(() => set(s.Value)); } };
-        s.ValueChanged += (o, e) => { dirty = true; if (live || Mouse.LeftButton != MouseButtonState.Pressed) apply(); };
+        s.ValueChanged += (o, e) => { if (showing) return; dirty = true; if (live || Mouse.LeftButton != MouseButtonState.Pressed) apply(); };
         s.PreviewMouseLeftButtonUp += (o, e) => s.Dispatcher.BeginInvoke(apply);
         s.LostMouseCapture += (o, e) => apply();
         return s;

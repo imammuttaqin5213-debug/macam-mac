@@ -663,7 +663,7 @@ float StyleRim() {
 uint32_t g_widgetAccent = 0x0A84FF;
 // The wallpaper, measured by the widgets: whether it is bright, there and under
 // the top bar, and its hue (brightest channel 255).
-std::atomic<bool> g_wallBright{false}, g_wallTopBright{false};
+std::atomic<bool> g_wallBright{false}, g_wallTopBright{false}, g_wallClockBright{false};
 std::atomic<uint32_t> g_wallHue{0xFFFFFF};
 // The wallpaper under the Dock, from left to right, and how often it was measured.
 const int kWallStrip = 8;
@@ -5722,9 +5722,6 @@ std::atomic<HWND> g_clockWnd{nullptr};
 
 struct ClockWndState {
     std::wstring shown;  // Text + look last drawn.
-    bool darkGlass = false;
-    bool sampled = false;
-    int sampleCountdown = 0;
 };
 
 HMONITOR PrimaryMonitor() {
@@ -5758,57 +5755,6 @@ void PlaceClockZOrder(HWND hwnd) {
                      SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
 }
 
-// True when the desktop itself is what shows at that point (no app window).
-bool DesktopVisibleAt(POINT pt) {
-    HWND w = WindowFromPoint(pt);
-    if (!w) {
-        return false;
-    }
-    HWND root = GetAncestor(w, GA_ROOT);
-    WCHAR cls[64] = L"";
-    GetClassNameW(root, cls, ARRAYSIZE(cls));
-    return wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0;
-}
-
-// Brightness of the wallpaper behind the clock. Screen copies leave out
-// layered windows, so the clock itself isn't read back.
-bool SampleClockBackground(RECT const& rc, double* lum) {
-    const int sw = 32, sh = 16;
-    HDC screen = GetDC(nullptr);
-    HDC mem = CreateCompatibleDC(screen);
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-    bi.bmiHeader.biWidth = sw;
-    bi.bmiHeader.biHeight = -sh;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    void* bits = nullptr;
-    HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    bool ok = false;
-    if (bmp && bits) {
-        HGDIOBJ old = SelectObject(mem, bmp);
-        SetStretchBltMode(mem, HALFTONE);
-        SetBrushOrgEx(mem, 0, 0, nullptr);
-        ok = StretchBlt(mem, 0, 0, sw, sh, screen, rc.left, rc.top,
-                        rc.right - rc.left, rc.bottom - rc.top, SRCCOPY);
-        GdiFlush();
-        if (ok) {
-            auto* px = static_cast<uint8_t*>(bits);
-            double sum = 0;
-            for (int i = 0; i < sw * sh; i++) {
-                sum += 0.0722 * px[i * 4] + 0.7152 * px[i * 4 + 1] +
-                       0.2126 * px[i * 4 + 2];
-            }
-            *lum = sum / (sw * sh) / 255;
-        }
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-    }
-    DeleteDC(mem);
-    ReleaseDC(nullptr, screen);
-    return ok;
-}
-
 void ClockTexts(std::wstring* hours, std::wstring* minutes, std::wstring* date) {
     SYSTEMTIME st;
     GetLocalTime(&st);
@@ -5832,6 +5778,8 @@ void ClockTexts(std::wstring* hours, std::wstring* minutes, std::wstring* date) 
     *date = d;
 }
 
+void MeasureWallpaper();
+
 void UpdateClockWindow(HWND hwnd, ClockWndState* cs, bool force) {
     MONITORINFO mi{sizeof(mi)};
     if (!GetMonitorInfoW(PrimaryMonitor(), &mi)) {
@@ -5847,25 +5795,10 @@ void UpdateClockWindow(HWND hwnd, ClockWndState* cs, bool force) {
     }
     const double scale = dpi / 96.0 * g_s.clockSize;
 
-    // Follow the wallpaper: smoky glass on light backgrounds. Read every few
-    // seconds, and only while the desktop is uncovered there.
-    if (--cs->sampleCountdown <= 0) {
-        cs->sampleCountdown = 5;
-        RECT wr;
-        if (IsWindowVisible(hwnd) && GetWindowRect(hwnd, &wr) &&
-            wr.right > wr.left) {
-            POINT mid{(wr.left + wr.right) / 2, (wr.top + wr.bottom) / 2};
-            double lum;
-            if (DesktopVisibleAt(mid) && SampleClockBackground(wr, &lum)) {
-                bool dark = cs->darkGlass ? lum > 0.55 : lum > 0.66;
-                if (!cs->sampled || dark != cs->darkGlass) {
-                    DiagLog(L"Clock: background lum=%.2f dark glass=%d", lum, dark);
-                }
-                cs->darkGlass = dark;
-                cs->sampled = true;
-            }
-        }
-    }
+    // Dark digits on a bright wallpaper. The picture itself is measured, never the screen:
+    // a window passing by would change the color.
+    MeasureWallpaper();
+    const bool bright = g_wallClockBright;
 
     // Same glass as the dock when it has one; otherwise from the wallpaper.
     ClockLook look;
@@ -5880,9 +5813,9 @@ void UpdateClockWindow(HWND hwnd, ClockWndState* cs, bool force) {
         look.b = (float)(glass.b / 255);
         look.alpha = (float)(glass.a / 255);
         // Plain digits stand on the wallpaper itself, so it decides, not the theme.
-        look.light = g_s.clockClassic ? cs->darkGlass : glass.light;
+        look.light = g_s.clockClassic ? bright : glass.light;
     } else {
-        look.light = cs->darkGlass;
+        look.light = bright;
         look.r = look.g = look.b = look.light ? 0.93f : 0.10f;
         look.alpha = 0.55f;
     }
@@ -6352,20 +6285,6 @@ void LiveStatusWorker() {
                     mv->GetMute(&m);
                     mv->SetMute(!m, nullptr);
                 }
-            } else if (cmd == kActDarkMode) {
-                const WCHAR kKey[] =
-                    L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-                DWORD light = 0, size = sizeof(light);
-                RegGetValueW(HKEY_CURRENT_USER, kKey, L"AppsUseLightTheme", RRF_RT_REG_DWORD,
-                             nullptr, &light, &size);
-                DWORD next = light ? 0 : 1;
-                RegSetKeyValueW(HKEY_CURRENT_USER, kKey, L"AppsUseLightTheme", REG_DWORD,
-                                &next, sizeof(next));
-                RegSetKeyValueW(HKEY_CURRENT_USER, kKey, L"SystemUsesLightTheme", REG_DWORD,
-                                &next, sizeof(next));
-                DWORD_PTR res;
-                SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0,
-                                    (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 3000, &res);
             }
         }
 
@@ -6504,13 +6423,6 @@ void LiveStatusWorker() {
         }
         st.bt = btRadio;
 
-        DWORD light = 0, size = sizeof(light);
-        if (RegGetValueW(HKEY_CURRENT_USER,
-                         L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                         L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light,
-                         &size) == ERROR_SUCCESS) {
-            st.darkMode = light == 0;
-        }
 
         st.mic = CapabilityInUse(L"microphone");
         {
@@ -6541,6 +6453,14 @@ void LiveStatusWorker() {
         }
         st.updates = updates;
         st.reboot = reboot;
+        // Last: the readings above can take seconds, and the button works meanwhile.
+        DWORD light = 0, size = sizeof(light);
+        if (RegGetValueW(HKEY_CURRENT_USER,
+                         L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                         L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light,
+                         &size) == ERROR_SUCCESS) {
+            st.darkMode = light == 0;
+        }
 
         bool changed;
         {
@@ -8900,7 +8820,7 @@ void MeasureWallpaper() {
     Gdiplus::Graphics g(&to);
     g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
     g.DrawImage(&src, 0, 0, W, H);
-    double sum[3]{}, top = 0;
+    double sum[3]{}, top = 0, clock = 0;
     for (int y = 0; y < H; y++) {
         for (int x = 0; x < W; x++) {
             Gdiplus::Color c;
@@ -8908,7 +8828,10 @@ void MeasureWallpaper() {
             sum[0] += c.GetR();
             sum[1] += c.GetG();
             sum[2] += c.GetB();
-            top += y ? 0 : (c.GetR() * 0.3 + c.GetG() * 0.59 + c.GetB() * 0.11) / W;
+            const double lum = c.GetR() * 0.3 + c.GetG() * 0.59 + c.GetB() * 0.11;
+            top += y ? 0 : lum / W;
+            // Behind the desktop clock: the middle third, a little below the top.
+            clock += y >= 2 && y < 7 && x >= 11 && x < 21 ? lum / 50 : 0;
         }
     }
     const double most = std::max({sum[0], sum[1], sum[2], 1.0});
@@ -8916,6 +8839,7 @@ void MeasureWallpaper() {
     g_wallHue = hue(0) << 16 | hue(1) << 8 | hue(2);
     g_wallBright = (sum[0] * 0.3 + sum[1] * 0.59 + sum[2] * 0.11) / (W * H) > 150;
     g_wallTopBright = top > 150;
+    g_wallClockBright = clock > 150;
     // Behind the Dock: the lowest rows, the middle 60% of the width.
     for (int i = 0; i < kWallStrip; i++) {
         double c[3]{};
@@ -9274,7 +9198,50 @@ void OpenTarget(PCWSTR target) {
     ShellExecuteW(nullptr, L"open", target, nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+HANDLE g_themeTold = nullptr;  // Set when the windows have to hear of a new theme.
+
+void SetTheme(bool light) {
+    const PCWSTR key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    const DWORD v = light;
+    RegSetKeyValueW(HKEY_CURRENT_USER, key, L"AppsUseLightTheme", REG_DWORD, &v, sizeof(v));
+    RegSetKeyValueW(HKEY_CURRENT_USER, key, L"SystemUsesLightTheme", REG_DWORD, &v, sizeof(v));
+}
+
+// The light and dark button. At once, not in the line with Wi-Fi and Windows Update: those take
+// seconds at times, and a second click would then undo the first.
+void ToggleTheme() {
+    DWORD light = 0, size = sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER,
+                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    // Our own apps follow too, and the choice stays: no reference colors, no switching by the hour.
+    for (PCWSTR name : {L"refLook", L"autoTheme"}) {
+        DWORD was = 0, n = sizeof(was);
+        if (RegGetValueW(HKEY_CURRENT_USER, kOwnKey, name, RRF_RT_REG_DWORD, nullptr, &was, &n) ==
+                ERROR_SUCCESS &&
+            was) {
+            const DWORD off = 0;
+            RegSetKeyValueW(HKEY_CURRENT_USER, kOwnKey, name, REG_DWORD, &off, sizeof(off));
+        }
+    }
+    SetTheme(!light);
+    {
+        std::lock_guard<std::mutex> lock(g_liveLock);
+        g_live.darkMode = light != 0;
+    }
+    if (g_themeTold) {
+        SetEvent(g_themeTold);
+    }
+    if (HWND h = g_widgetMsgWnd) {
+        PostMessageW(h, kWmWidgetRefresh, 0, 0);
+    }
+}
+
 void QueueLiveCommand(int cmd) {
+    if (cmd == kActDarkMode) {
+        ToggleTheme();
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(g_liveWaitLock);
         g_liveCmds.push_back(cmd);
@@ -18284,7 +18251,6 @@ LRESULT CALLBACK ClockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SETTINGCHANGE:
         case WM_TIMECHANGE:
             if (cs) {
-                cs->sampleCountdown = 0;
                 if (g_s.desktopClock) {
                     UpdateClockWindow(hwnd, cs, true);
                 }
@@ -23703,6 +23669,7 @@ void Wh_ModAfterInit() {
     if (g_glassOnly) {
         return;
     }
+    g_themeTold = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_scanThread = CreateThread(nullptr, 0, ScanThreadProc, nullptr, 0, nullptr);
     StartDesktopClock();
@@ -23782,6 +23749,10 @@ void Wh_ModUninit() {
         CloseHandle(g_stopEvent);
         g_stopEvent = nullptr;
     }
+    if (g_themeTold) {
+        CloseHandle(g_themeTold);
+        g_themeTold = nullptr;
+    }
     UnregisterClassW(kLabelClass, g_hInst);
     if (g_gdipToken) {
         Gdiplus::GdiplusShutdown(g_gdipToken);
@@ -23826,11 +23797,8 @@ void AutoTheme() {
         now == light) {
         return;
     }
-    RegSetKeyValueW(HKEY_CURRENT_USER, key, L"AppsUseLightTheme", REG_DWORD, &light, sizeof(light));
-    RegSetKeyValueW(HKEY_CURRENT_USER, key, L"SystemUsesLightTheme", REG_DWORD, &light,
-                    sizeof(light));
-    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet",
-                        SMTO_ABORTIFHUNG, 500, nullptr);
+    SetTheme(light);
+    SetEvent(g_themeTold);
 }
 
 DWORD WINAPI OwnSettingsThread(void*) {
@@ -23841,7 +23809,7 @@ DWORD WINAPI OwnSettingsThread(void*) {
     }
     HANDLE changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::wstring seen = OwnValues();
-    HANDLE both[] = {g_ownStop, changed};
+    HANDLE both[] = {g_ownStop, changed, g_themeTold};
     bool armed = false;
     for (;;) {
         AutoTheme();
@@ -23849,9 +23817,14 @@ DWORD WINAPI OwnSettingsThread(void*) {
             armed = RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, changed,
                                             TRUE) == ERROR_SUCCESS;
         }
-        const DWORD w = WaitForMultipleObjects(2, both, FALSE, 60000);
+        const DWORD w = WaitForMultipleObjects(3, both, FALSE, 60000);
         if (w == WAIT_OBJECT_0 || w == WAIT_FAILED) {
             break;
+        }
+        if (w == WAIT_OBJECT_0 + 2) {
+            SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet",
+                                SMTO_ABORTIFHUNG, 500, nullptr);
+            continue;
         }
         if (w != WAIT_OBJECT_0 + 1) {
             continue;

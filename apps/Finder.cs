@@ -573,7 +573,7 @@ class FinderWin : MacWin
     }
     void Paint(ListBoxItem it)
     {
-        bool on = it.IsSelected; if (((It)it.Tag).Head) return; if (it.Content is Border) { var b = (Border)it.Content; b.Background = on ? Marked : mode == 1 && ((It)it.Tag).Odd ? U.B(U.Light ? 0x000000u : 0xFFFFFFu, 11) : null; foreach (var t in ((Grid)b.Child).Children.OfType<TextBlock>()) if (on) t.Foreground = Brushes.White; else U.Dyn(t, TextBlock.ForegroundProperty, "Text2"); if (on) it.Foreground = Brushes.White; else it.ClearValue(ForegroundProperty); return; }
+        bool on = it.IsSelected; if (((It)it.Tag).Head) return; if (it.Content is Border) { var b = (Border)it.Content; b.Background = on ? Marked : null; if (!on && mode == 1 && ((It)it.Tag).Odd) U.Dyn(b, Border.BackgroundProperty, "Odd"); foreach (var t in ((Grid)b.Child).Children.OfType<TextBlock>()) if (on) t.Foreground = Brushes.White; else U.Dyn(t, TextBlock.ForegroundProperty, "Text2"); if (on) it.Foreground = Brushes.White; else it.ClearValue(ForegroundProperty); return; }
         var p = (StackPanel)it.Content; var a = (Border)p.Children[0]; var n = (Border)p.Children[1]; if (on) { U.Dyn(a, Border.BackgroundProperty, "Ctl"); n.Background = Marked; it.Foreground = Brushes.White; } else { a.Background = null; n.Background = null; it.ClearValue(ForegroundProperty); }
     }
     ScrollViewer Sv() { files.ApplyTemplate(); return (ScrollViewer)files.Template.FindName("Sv", files); }

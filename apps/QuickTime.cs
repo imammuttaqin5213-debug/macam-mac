@@ -78,7 +78,7 @@ class QtWin : MacWin
     static UIElement Wind(string d) { return new System.Windows.Shapes.Path { Data = Geometry.Parse(d), Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; }
     void Clock()
     {
-        if (!dragging && m.Source != null && m.NaturalDuration.HasTimeSpan) { seek.Value = m.Position.TotalSeconds; now.Text = Files.Time(m.Position); var d = m.NaturalDuration.TimeSpan; left.Text = total ? Files.Time(d) : "-" + Files.Time(d - m.Position); if (cutting && playing && m.Position.TotalSeconds >= At(b).TotalSeconds) { m.Pause(); playing = false; Icon_(); } }
+        if (!dragging && m.Source != null && m.NaturalDuration.HasTimeSpan) { U.Show(seek, seek.Maximum, m.Position.TotalSeconds); now.Text = Files.Time(m.Position); var d = m.NaturalDuration.TimeSpan; left.Text = total ? Files.Time(d) : "-" + Files.Time(d - m.Position); if (cutting && playing && m.Position.TotalSeconds >= At(b).TotalSeconds) { m.Pause(); playing = false; Icon_(); } }
         controls.Opacity = playing && m.HasVideo && (DateTime.Now - moved).TotalSeconds > 2.5 && !controls.IsMouseOver ? 0 : 1; controls.IsHitTestVisible = controls.Opacity > 0; Cursor = controls.Opacity == 0 && g.IsMouseOver ? Cursors.None : null;
     }
     TimeSpan At(double k) { return m.NaturalDuration.HasTimeSpan ? TimeSpan.FromSeconds(m.NaturalDuration.TimeSpan.TotalSeconds * k) : TimeSpan.Zero; }

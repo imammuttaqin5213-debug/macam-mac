@@ -82,6 +82,8 @@ static class App
         var end = DateTime.Now.AddSeconds(Patience);
         do { Pump(); } while (U.Pending > 0 && DateTime.Now < end); for (int i = 0; i < 10; i++) Pump();   // The switches move first.
         if (U.Pending > 0) Console.WriteLine("slow " + System.IO.Path.GetFileName(file));
+        // The self-check can also turn from light to dark while the page is open: it must look as if it had been dark from the start.
+        if (Environment.GetEnvironmentVariable("MACAM_FLIP") == "1") { bool was = Win.IsLight; var w = System.Diagnostics.Stopwatch.StartNew(); Win.Theme(!was); var a = w.ElapsedMilliseconds; Win.UpdateLayout(); Console.WriteLine("turn " + a + "+" + (w.ElapsedMilliseconds - a) + " ms " + System.IO.Path.GetFileName(file)); for (int i = 0; i < 12; i++) Pump(); Save(file); Win.Theme(was); Pump(); return; }
         Save(file);
     }
     static void Pump() { var f = new DispatcherFrame(); Win.Dispatcher.BeginInvoke((Action)(() => f.Continue = false), DispatcherPriority.ApplicationIdle); Dispatcher.PushFrame(f); Thread.Sleep(25); }
@@ -154,7 +156,17 @@ class MacWin : Window
         if (stay) Closing += (s, e) => { var r = unzoomed ?? (WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds); if (moved != null && r.TopLeft == moved.Value) r.Location = meant; if (stay && !r.IsEmpty) Reg.Set(Spots, title, string.Join(",", new[] { r.Left, r.Top, r.Width, r.Height }.Select(v => ((int)v).ToString()))); };
         if (Alive) { root.Opacity = 0; ContentRendered += (s, e) => { root.Opacity = 1; Appear(root, .94, 220); }; }
         LocationChanged += (s, e) => PlaceWall(); SizeChanged += (s, e) => PlaceWall();
-        SystemEvents.UserPreferenceChanged += Pref; Closed += (s, e) => SystemEvents.UserPreferenceChanged -= Pref;
+        SystemEvents.UserPreferenceChanged += Pref; Closed += (s, e) => SystemEvents.UserPreferenceChanged -= Pref; if (!App.Testing) Heed();
+    }
+
+    [DllImport("advapi32.dll")] static extern int RegNotifyChangeKeyValue(Microsoft.Win32.SafeHandles.SafeRegistryHandle key, bool below, int what, IntPtr told, bool later);
+    // Windows' own message about light and dark can come late or not at all when other windows are busy, so the setting itself is watched too.
+    void Heed()
+    {
+        new Thread(() =>
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(Pers.Substring(5))) while (k != null && RegNotifyChangeKeyValue(k.Handle, false, 4, IntPtr.Zero, false) == 0 && !Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke((Action)(() => { var l = Want(); if (l != light) Theme(l); }), DispatcherPriority.Send);
+        }, 1 << 18) { IsBackground = true }.Start();
     }
 
     const string Spots = @"HKCU\Software\MacamMac\Windows";
@@ -213,14 +225,17 @@ class MacWin : Window
 
     // ---- The wallpaper shining through the left side ----
     ImageBrush wallBrush;
+    static BitmapSource blur; static string blurOf;
     void LoadWall()
     {
         wallBrush = null; wall.Background = null; int look = Model(); if (light || look == 0 || look == 3 || Reg.Int(Pers, "EnableTransparency", 1) == 0) return;
-        var pic = global::Win.Thumb(global::Win.WallFile, 240); if (pic == null) return;
+        // Blurred once for each wallpaper, so that light and dark change at once.
+        var file = global::Win.WallFile; var key = file + "|" + (File.Exists(file) ? File.GetLastWriteTimeUtc(file).Ticks : 0); if (key == blurOf && blur != null) { wall.Background = wallBrush = new ImageBrush(blur) { Stretch = Stretch.Fill, TileMode = TileMode.FlipXY }; PlaceWall(); return; }
+        var pic = global::Win.Thumb(file, 240); if (pic == null) return;
         double w = 480, h = Math.Round(480 * SystemParameters.PrimaryScreenHeight / SystemParameters.PrimaryScreenWidth);
         var r = new Rectangle { Width = w + 120, Height = h + 120, Fill = new ImageBrush(pic) { Stretch = Stretch.UniformToFill }, Effect = new BlurEffect { Radius = 34 }, Margin = new Thickness(-60) };
         var c = new Grid { Width = w, Height = h, ClipToBounds = true }; c.Children.Add(r); c.Measure(new Size(w, h)); c.Arrange(new Rect(0, 0, w, h));
-        var b = new RenderTargetBitmap((int)w, (int)h, 96, 96, PixelFormats.Pbgra32); b.Render(c); b.Freeze();
+        var b = new RenderTargetBitmap((int)w, (int)h, 96, 96, PixelFormats.Pbgra32); b.Render(c); b.Freeze(); blur = b; blurOf = key;
         wall.Background = wallBrush = new ImageBrush(b) { Stretch = Stretch.Fill, TileMode = TileMode.FlipXY }; PlaceWall();
     }
     // What reaches the corner of the window is cut round with it.
@@ -232,8 +247,8 @@ class MacWin : Window
         wallBrush.Viewbox = new Rect(Math.Max(0, Math.Min(1 - w, ((App.Testing ? 200 : Left) + Edge) / W)), Math.Max(0, Math.Min(1 - h, (Top + Edge) / H)), w, h);
     }
 
-    // Colors as in the pictures of the real apps, until light or dark is chosen in System Settings > Appearance.
-    public static bool Want() { return Reg.Int(@"HKCU\Software\MacamMac", "refLook", 1) != 0 ? !U.RefDark : Reg.Int(Pers, "AppsUseLightTheme", 0) != 0; }
+    // Light or dark as chosen in Control Center or in System Settings > Appearance; or, when that is on there, as in the pictures of the real apps.
+    public static bool Want() { var t = App.Testing ? Environment.GetEnvironmentVariable("MACAM_LIGHT") : null; if (t != null) return t == "1"; return Reg.Int(@"HKCU\Software\MacamMac", "refLook", 0) != 0 ? !U.RefDark : Reg.Int(Pers, "AppsUseLightTheme", 0) != 0; }
     void Pref(object s, UserPreferenceChangedEventArgs e) { Dispatcher.BeginInvoke((Action)(() => { var l = Want(); if (l != light || e.Category == UserPreferenceCategory.Desktop) Theme(l); })); }
     // The macOS model; the self-check draws any of them.
     static int Model() { int m; return App.Testing && int.TryParse(Environment.GetEnvironmentVariable("MACAM_LOOK"), out m) ? m : Math.Max(0, Math.Min(3, Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1))); }
@@ -245,8 +260,12 @@ class MacWin : Window
         // The wallpaper ends one point inside the edge line, or it shows through as a dark outline.
         if (!one) ((Grid)Frame.Child).ColumnDefinitions[0].Width = new GridLength(sideOff ? 0 : sideW + (island ? 14 : 0));
         left.CornerRadius = wall.CornerRadius = island ? new CornerRadius(19) : one ? new CornerRadius(r) : new CornerRadius(r, 0, 0, r); left.Margin = wall.Margin = new Thickness(island ? 7 : 0); left.BorderThickness = island ? new Thickness(1) : new Thickness(0, 0, one ? 0 : 1, 0); if (island) wall.Margin = new Thickness(8);
-        LoadWall();
+        LoadWall(); Redraw(this); Themed();
     }
+    // What our own controls paint by hand is painted again.
+    static void Redraw(DependencyObject o) { var e = o as UIElement; if (e != null && e.GetType().Assembly == typeof(MacWin).Assembly) e.InvalidateVisual(); for (int i = 0, n = VisualTreeHelper.GetChildrenCount(o); i < n; i++) Redraw(VisualTreeHelper.GetChild(o, i)); }
+    // What an app draws itself follows light and dark here.
+    protected virtual void Themed() { }
     public bool IsLight { get { return light; } }
 
     // What System Settings adds.
