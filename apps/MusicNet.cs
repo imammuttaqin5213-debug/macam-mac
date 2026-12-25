@@ -15,7 +15,7 @@ class Disc { public string Id, Name, Artist, Pic; }
 
 static class Hits
 {
-    class Web : WebClient { protected override WebRequest GetWebRequest(Uri u) { var r = (HttpWebRequest)base.GetWebRequest(u); r.Timeout = r.ReadWriteTimeout = 15000; r.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate; r.UserAgent = "MacamMac-Music"; return r; } }
+    class Web : WebClient { protected override WebRequest GetWebRequest(Uri u) { var r = (HttpWebRequest)base.GetWebRequest(u); r.Timeout = r.ReadWriteTimeout = u.AbsolutePath.EndsWith(".jpg") ? 6000 : 15000; r.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate; r.UserAgent = "MacamMac-Music"; return r; } }
     // The self-check stays off the internet, unless MACAM_LIVE is 1 (pages) or 2 (lists and playing).
     public static bool Off { get { return App.Testing && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MACAM_LIVE")); } }
     public static readonly string Land = RegionInfo.CurrentRegion.TwoLetterISORegionName.ToLowerInvariant();
@@ -85,6 +85,19 @@ static class Hits
     {
         string[] a; if (Art.Of.TryGetValue(src, out a)) return a.Select(p => new Song { File = "http", Pic = "https://is1-ssl.mzstatic.com/image/thumb/" + p + "/100x100bb.jpg" }).ToList(); try { return Songs(src); } catch (WebException) { return new List<Song>(); }
     }
+    // What has no picture of its own gets one of its kind, in the color of the kind: words to look for, color, where the pictures are.
+    static readonly string[][] looks = {
+        new[] { "quran|qur'an|islam|sholawat|salawat|religi|muslim|murottal|nasyid|dakwah", "1E8F5A", "Religi & Sholawat" }, new[] { "dangdut|koplo|campursari|jawa|sunda", "D9772B", "Dangdut" }, new[] { "news|talk|berita|sport|information|politic", "55606E", "Classic Rock" }, new[] { "christmas|natal|holiday|xmas", "Holiday" }, new[] { "k-?pop|korea", "K-Pop" }, new[] { "j-?pop|j-?rock|japan", "J-Pop" }, new[] { "anime", "Anime" },
+        new[] { "lo-?fi|chill|ambient|sleep|relax|calm|piano", "Wellbeing" }, new[] { "metal", "Metal" }, new[] { "jazz|swing|bossa", "Jazz" }, new[] { "blues", "Blues" }, new[] { "classical|klasik|baroque|opera|symphon", "Classical" }, new[] { "reggae|\\bska\\b", "Reggae" }, new[] { "hip.?hop|\\brap\\b|trap", "Hip-Hop" }, new[] { "r&b|soul|funk", "R&B" }, new[] { "country", "Country" }, new[] { "latin|salsa|reggaeton|spanish|mexic", "Latin" }, new[] { "brazil|samba", "Brazilian" },
+        new[] { "dance|house|trance|club|disco|dugem", "Dance" }, new[] { "electro|techno|dubstep|edm|synth", "Electronic" }, new[] { "alternative|indie", "Alternative" }, new[] { "rock|punk|80s|1980s", "Rock" }, new[] { "gospel|christian|worship", "Gospel" }, new[] { "kids|children|anak", "Kids" }, new[] { "soundtrack|movie|film", "Soundtracks" }, new[] { "acoustic|folk", "Singer/Songwriter" }, new[] { "indonesia|jakarta|bandung|jogja|surabaya|radio ri\\b|\\brri\\b", "Indonesia" }, new[] { "world|tradition|ethnic", "World" }, new[] { "pop", "Pop" }, new[] { "", "Hits" } };
+    static string[] Look(Song s) { var t = s.Artist + " " + s.Album + " " + s.Title; return looks.First(l => Regex.IsMatch(t, l[0], RegexOptions.IgnoreCase)); }
+    // The address of the picture and its color.
+    public static KeyValuePair<string, uint> Kin(Song s)
+    {
+        var l = Look(s); int h = 0; foreach (var c in s.Title + s.Artist) h = (h * 31 + c) & 0xFFFFFF; List<string> p; uint rgb;
+        if (l.Length == 3) { rgb = Convert.ToUInt32(l[1], 16); p = Faces(Lists.First(x => x[1] == l[2])[3]).Select(x => x.Pic).ToList(); } else { var k = Kinds.First(x => x[0] == l[1]); rgb = Convert.ToUInt32(k[1], 16); p = Discs(k[2]).Select(x => x.Pic).ToList(); }
+        p = p.Where(x => x != "").Distinct().ToList(); return new KeyValuePair<string, uint>(p.Count == 0 ? "" : p[h % p.Count], rgb);
+    }
     // The cards have threads of their own, so that a page's songs never wait for them. The newest cards go first.
     static System.Collections.Concurrent.BlockingCollection<Action> cards;
     public static void Card(Action a)
@@ -101,7 +114,10 @@ static class Hits
     public static string Sized(string pic, int n) { return Regex.Replace(Regex.Replace(pic, @"/\d+x\d+bb\.(png|jpg)$", "/" + n + "x" + n + "bb.jpg"), @"/480x480\.jpg$", n <= 150 ? "/150x150.jpg" : "/480x480.jpg"); }
     public static System.Windows.Media.Imaging.BitmapSource Picture(string pic, int n)
     {
-        var b = Raw(Sized(pic, n), 24 * 20); var i = new System.Windows.Media.Imaging.BitmapImage(); i.BeginInit(); i.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; i.DecodePixelWidth = n; i.StreamSource = new MemoryStream(b); i.EndInit(); i.Freeze(); return i;
+        var b = Raw(Sized(pic, n), 24 * 20);
+        // The tiny icon of a website is no cover.
+        if (!pic.Contains("mzstatic.com") && System.Windows.Media.Imaging.BitmapDecoder.Create(new MemoryStream(b), System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation, System.Windows.Media.Imaging.BitmapCacheOption.None).Frames.Max(f => f.PixelWidth) < 48) throw new NotSupportedException("small picture");
+        var i = new System.Windows.Media.Imaging.BitmapImage(); i.BeginInit(); i.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; i.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile; /* Reading the profile waits for another thread of the pool: with a page full of covers they all wait for each other. */ i.DecodePixelWidth = n; i.StreamSource = new MemoryStream(b); i.EndInit(); i.Freeze(); return i;
     }
 
     // ---- What there is to choose: group, name, about, source ----

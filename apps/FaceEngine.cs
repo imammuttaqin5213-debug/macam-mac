@@ -35,7 +35,7 @@ class FaceEngine
             Func<string, IReadOnlyList<float>> get = z => ((TensorFloat)o[z + "_" + st]).GetAsVectorView(); var cls = All(get("cls")); var obj = All(get("obj")); IReadOnlyList<float> box = null, kps = null; int cols = N / st;
             for (int i = 0; i < cls.Length; i++)
             {
-                double sc = Math.Sqrt(Math.Max(0, Math.Min(1, cls[i])) * Math.Max(0, Math.Min(1, obj[i]))); if (sc < .75) continue; if (box == null) { box = get("bbox"); kps = get("kps"); }
+                double sc = Math.Sqrt(Math.Max(0, Math.Min(1, cls[i])) * Math.Max(0, Math.Min(1, obj[i]))); if (sc < .6) continue; if (box == null) { box = get("bbox"); kps = get("kps"); }
                 int c = i % cols, r = i / cols; var f = new Face { Score = sc, W = Math.Exp(box[i * 4 + 2]) * st * k, H = Math.Exp(box[i * 4 + 3]) * st * k }; if (best != null && f.W * f.H * sc <= best.W * best.H * best.Score) continue;
                 f.X = (c + box[i * 4]) * st * k - f.W / 2; f.Y = (r + box[i * 4 + 1]) * st * k - f.H / 2; for (int j = 0; j < 5; j++) { f.P[j * 2] = (kps[i * 10 + j * 2] + c) * st * k; f.P[j * 2 + 1] = (kps[i * 10 + j * 2 + 1] + r) * st * k; } best = f;
             }
@@ -57,6 +57,21 @@ class FaceEngine
             for (int c = 0; c < 3; c++) t[c * M * M + y * M + x] = (float)((px[p + 2 - c] * (1 - fx) + px[p + 6 - c] * fx) * (1 - fy) + (px[p + l + 2 - c] * (1 - fx) + px[p + l + 6 - c] * fx) * fy);
         }
         var bd = new LearningModelBinding(know); bd.Bind("data", TensorFloat.CreateFromArray(new long[] { 1, 3, M, M }, t)); var r = All(((TensorFloat)know.Evaluate(bd, "").Outputs["fc1"]).GetAsVectorView()); double len = Math.Sqrt(r.Sum(z => (double)z * z)); return r.Select(z => (float)(z / len)).ToArray();
+    }
+    // How light the middle of the picture is, where the face should be, from 0 to 1.
+    public static double Middle(byte[] px, int w, int h)
+    {
+        double sum = 0; int n = 0; for (int y = h / 5; y < h * 4 / 5; y += 6) for (int x = w * 3 / 10; x < w * 7 / 10; x += 6) { int i = (y * w + x) * 4; sum += px[i] * .11 + px[i + 1] * .59 + px[i + 2] * .3; n++; } return sum / Math.Max(1, n) / 255;
+    }
+    // Local contrast: each part of the picture gets the light it needs, as in CLAHE.
+    public static void Even(byte[] px, int w, int h, double clip = 4)
+    {
+        const int T = 8; var map = new float[T * T][]; for (int ty = 0; ty < T; ty++) for (int tx = 0; tx < T; tx++)
+        {
+            var c = new double[256]; int n = 0; for (int y = ty * h / T; y < (ty + 1) * h / T; y += 2) for (int x = tx * w / T; x < (tx + 1) * w / T; x += 2) { int i = (y * w + x) * 4; c[(px[i] * 29 + px[i + 1] * 150 + px[i + 2] * 77) >> 8]++; n++; }
+            double top = clip * n / 256, more = 0; for (int i = 0; i < 256; i++) if (c[i] > top) { more += c[i] - top; c[i] = top; } var m = map[ty * T + tx] = new float[256]; double sum = 0; for (int i = 0; i < 256; i++) { sum += c[i] + more / 256; m[i] = (float)(sum / n * 255); }
+        }
+        System.Threading.Tasks.Parallel.For(0, h, y => { double gy = Math.Max(0, Math.Min(T - 1.001, (y + .5) * T / h - .5)); int y0 = (int)gy; float fy = (float)(gy - y0); for (int x = 0; x < w; x++) { double gx = Math.Max(0, Math.Min(T - 1.001, (x + .5) * T / w - .5)); int x0 = (int)gx, i = (y * w + x) * 4; float fx = (float)(gx - x0); int l = (px[i] * 29 + px[i + 1] * 150 + px[i + 2] * 77) >> 8; float v = (map[y0 * T + x0][l] * (1 - fx) + map[y0 * T + x0 + 1][l] * fx) * (1 - fy) + (map[(y0 + 1) * T + x0][l] * (1 - fx) + map[(y0 + 1) * T + x0 + 1][l] * fx) * fy, g = v / Math.Max(1, l); for (int c = 0; c < 3; c++) px[i + c] = (byte)Math.Min(255, px[i + c] * g); } });
     }
     public static double Like(float[] a, float[] b) { double s = 0; for (int i = 0; i < a.Length; i++) s += a[i] * b[i]; return s; }
 }

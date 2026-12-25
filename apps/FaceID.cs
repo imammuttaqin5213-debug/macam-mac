@@ -79,11 +79,14 @@ class Cam : IDisposable
             {
                 var sb = f == null || f.VideoMediaFrame == null ? null : f.VideoMediaFrame.SoftwareBitmap; if (sb == null) return; byte[] px; int w, h;
                 using (var b = Windows.Graphics.Imaging.SoftwareBitmap.Convert(sb, Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Ignore)) { w = b.PixelWidth; h = b.PixelHeight; var buf = new Windows.Storage.Streams.Buffer((uint)(w * h * 4)); b.CopyToBuffer(buf); px = new byte[buf.Length]; using (var dr = Windows.Storage.Streams.DataReader.FromBuffer(buf)) dr.ReadBytes(px); }
-                got(px, w, h);
+                Dark = FaceEngine.Middle(px, w, h) < .35; got(Dark ? Clear(px, w, h) : px, w, h);
             }
         }
         catch (Exception e) { if (!over) App.Log(e); } finally { System.Threading.Monitor.Exit(one); }
     }
+    // In a dark room, or with a lamp behind: the last three pictures together have less noise, and then each part gets its own light.
+    public static bool Dark; byte[] a1 = new byte[0], a2 = new byte[0];
+    byte[] Clear(byte[] px, int w, int h) { var o = new byte[px.Length]; bool three = a1.Length == px.Length && a2.Length == px.Length; for (int i = 0; i < o.Length; i++) o[i] = three ? (byte)((px[i] + a1[i] + a2[i]) / 3) : px[i]; a2 = a1; a1 = px; FaceEngine.Even(o, w, h); return o; }
     public void Dispose() { lock (one) { if (over) return; over = true; } reader.Dispose(); cap.Dispose(); }
 }
 
@@ -100,9 +103,9 @@ static class Unlock
         }
         catch (Exception x) { App.Log(x); return 4; }
     }
-    public static bool Straight(Face f) { return Math.Abs(f.Turn) < .5 && Math.Abs(f.Nod) < .8; }
-    // Three pictures in a row have to agree; a frame without a face doesn't count either way.
-    public static int Next(int hits, Face f, double like) { return f == null ? hits : like >= FaceEngine.Same ? hits + 1 : 0; }
+    public static bool Straight(Face f) { return Math.Abs(f.Turn) < .5; }
+    // Three pictures have to agree; one that doesn't takes a step back, and a frame without a face doesn't count either way.
+    public static int Next(int hits, Face f, double like) { return f == null ? hits : like >= FaceEngine.Same ? hits + 1 : Math.Max(0, hits - 1); }
 }
 
 // Learns a face: straight ahead, then with the head turned to eight sides. Side 0 is the person's own left, 2 up, 4 right, 6 down.
@@ -111,17 +114,23 @@ class Learner
     public static readonly string[] Side = { "slightly left", "to the top left", "slightly up", "to the top right", "slightly right", "to the bottom right", "slightly down", "to the bottom left" }, Way = { "left", "to the left", "up", "to the right", "right", "to the right", "down", "to the left" };
     public int Facing = -1;   // Where the head is turned now; -1: ahead.
     public readonly bool[] Lit = new bool[8]; public readonly List<float[]> Looks = new List<float[]>(); public string Say = "Look straight at the camera"; public bool Done;
-    double nod; int calm, goal; DateTime began, asked;
+    double nod, turn; int calm, goal; DateTime began, asked, seen;
+    // How alike a picture is to what was learned so far.
+    double Near(float[] v) { return Looks.Max(l => FaceEngine.Like(v, l)); }
     public void Feed(Face f, int w, int h, Func<float[]> know, DateTime now)
     {
-        if (Done) return; Facing = -1; if (f == null) { Say = "Move your face into the circle"; calm = 0; return; } double big = f.W / Math.Min(w, h), cx = (f.X + f.W / 2) / w; if (big < .16) { Say = "Come a little closer"; return; } if (big > .8) { Say = "Move back a little"; return; } if (cx < .22 || cx > .78) { Say = "Move to the middle"; return; }
-        if (Looks.Count == 0) { Say = "Look straight at the camera"; if (Math.Abs(f.Turn) > .22) { calm = 0; return; } nod = calm == 0 ? f.Nod : nod * .7 + f.Nod * .3; if (++calm < 6) return; Looks.Add(know()); began = asked = now; Aim(now); return; }
-        double x = f.Turn, y = nod - f.Nod, far = Math.Sqrt(x * x + y * y); int s = ((int)Math.Round(Math.Atan2(y, x) / (Math.PI / 4)) + 8) % 8; if (far > .22) Facing = s;
-        if (far > .85) { Say = "Too far " + Way[s]; return; }
-        if (far > .22 && !Lit[s]) { var v = know(); if (FaceEngine.Like(v, Looks[0]) > .25) { Lit[s] = true; Looks.Add(v); if (s == goal) Aim(now); } }   // Someone else's face doesn't join in.
-        if ((now - asked).TotalSeconds > 5) Aim(now); if (Lit.All(z => z) || (Lit.Count(z => z) >= 4 && (now - began).TotalSeconds > 25)) { Done = true; Say = "Done"; return; }
+        if (Done) return; Facing = -1; if (f == null) { Say = Cam.Dark ? "It\u2019s dark here. Turn on a light in front of you" : "Move your face into the circle"; calm = Math.Max(0, calm - 1); return; } double big = f.W / Math.Min(w, h), cx = (f.X + f.W / 2) / w; if (big < .1) { Say = "Come a little closer"; return; } if (big > .95) { Say = "Move back a little"; return; } if (Math.Max(f.P[7], f.P[9]) > h * .97) { Say = "Tilt the screen towards you a little"; return; } if (Math.Min(f.P[1], f.P[3]) < h * .03) { Say = "Tilt the screen back a little"; return; } if (cx < .12 || cx > .88) { Say = "Move to the middle"; return; }
+        // The camera may sit beside or below the eyes: what the person calls straight is the middle.
+        if (Looks.Count == 0) { Say = "Look straight at the camera"; if (Math.Abs(f.Turn) > .4) { calm = Math.Max(0, calm - 1); return; } nod = calm == 0 ? f.Nod : nod * .7 + f.Nod * .3; turn = calm == 0 ? f.Turn : turn * .7 + f.Turn * .3; if (++calm < 4) return; Looks.Add(know()); began = asked = seen = now; Aim(now); return; }
+        double x = f.Turn - turn, y = nod - f.Nod, far = Math.Sqrt(x * x + y * y); int s = ((int)Math.Round(Math.Atan2(y, x) / (Math.PI / 4)) + 8) % 8; if (far > .15) Facing = s;
+        if (far > .9) { Say = "Too far " + Way[s]; return; }
+        if (far > .15 && !Lit[s]) { var v = know(); if (Near(v) > .25) { Lit[s] = true; Looks.Add(v); if (s == goal) Aim(now); } }   // Someone else's face doesn't join in.
+        // Straight ahead a few more times, so that a face which hardly turns is learned too.
+        else if (far <= .15 && (now - seen).TotalSeconds > 1.5 && more < 5) { seen = now; var v = know(); if (Near(v) > .4) { more++; Looks.Add(v); } }
+        if ((now - asked).TotalSeconds > 3) Aim(now); double t = (now - began).TotalSeconds; int n = Lit.Count(z => z); if (n == 8 || (n >= 4 && t > 7) || (n >= 2 && t > 11) || (Looks.Count >= 5 && t > 15)) { Done = true; Say = "Done"; return; }
         Say = "Turn your head " + Side[goal];
     }
+    int more;
     void Aim(DateTime now) { asked = now; for (int i = 1; i <= 8; i++) if (!Lit[(goal + i) % 8]) { goal = (goal + i) % 8; return; } }
 }
 
@@ -261,6 +270,14 @@ class FaceWin : MacWin
         known.Add(new Known { Name = called, Looks = learn.Looks }); Faces.Save(known); Leave();
     }
 
+    // MACAM_CAM=1: a quarter of a minute with the real camera. Only numbers are written, no picture is kept.
+    static void Look()
+    {
+        var e = new FaceEngine(Faces.Models); var l = new Learner(); int n = 0, none = 0; var first = DateTime.Now; double ms = 0; using (new Cam(Faces.Camera, 60, (px, w, h) => { var at = System.Diagnostics.Stopwatch.StartNew(); var f = e.Find(px, w, h); l.Feed(f, w, h, () => e.Know(px, w, h, f), DateTime.Now); ms += at.ElapsedMilliseconds; if (f == null) none++; if (n++ % 12 == 0) Console.WriteLine((int)(DateTime.Now - first).TotalMilliseconds + " ms " + w + "x" + h + (f == null ? " no face" : string.Format(System.Globalization.CultureInfo.InvariantCulture, " score {0:0.00} size {1:0.00} middle {2:0.00} turn {3:0.00} nod {4:0.00}", f.Score, f.W / Math.Min(w, h), (f.X + f.W / 2) / w, f.Turn, f.Nod)) + " lit " + l.Lit.Count(z => z) + " looks " + l.Looks.Count + ": " + l.Say); })) { while (!l.Done && (DateTime.Now - first).TotalSeconds < 25) System.Threading.Thread.Sleep(100); }
+        if (l.Done) { var know = new List<Known> { new Known { Name = "", Looks = l.Looks } }; var like = new List<double>(); int hits = 0; double open = 0; first = DateTime.Now; using (new Cam(Faces.Camera, 140, (px, w, h) => { var f = e.Find(px, w, h); double v = f == null || !Unlock.Straight(f) ? 0 : Faces.Best(know, e.Know(px, w, h, f)); if (v > 0) like.Add(v); hits = Unlock.Next(hits, f, v); if (hits >= 3 && open == 0) open = (DateTime.Now - first).TotalSeconds; })) System.Threading.Thread.Sleep(7000); Console.WriteLine("unlocked after " + open.ToString("0.0") + " s, alike in " + like.Count + " pictures: " + (like.Count == 0 ? "" : like.Min().ToString("0.00") + " to " + like.Max().ToString("0.00") + ", " + like.Count(z => z >= FaceEngine.Same) + " enough")); /*T*/ }
+        Console.WriteLine("done " + l.Done + " after " + (int)(DateTime.Now - first).TotalSeconds + " s, pictures " + n + ", without a face " + none + ", " + (int)(ms / Math.Max(1, n)) + " ms each");
+    }
+
     public void Check(string dir)
     {
         // The learner, with made-up faces: every side gets its picture, and another person's doesn't count.
@@ -268,7 +285,11 @@ class FaceWin : MacWin
         K.Must(Math.Abs(at(.4, 0).Turn - .4) < .01 && Math.Abs(at(0, -.3).Nod + .3) < .01, "head angles"); var me = new float[128]; me[0] = 1; var you = new float[128]; you[1] = 1; var l = new Learner(); var now = DateTime.Now; l.Feed(null, 640, 480, () => me, now); K.Must(l.Say.StartsWith("Move your"), "no face"); for (int i = 0; i < 6; i++) l.Feed(at(0, 0), 640, 480, () => me, now); K.Must(l.Looks.Count == 1 && !l.Done, "straight look");
         l.Feed(at(.4, 0), 640, 480, () => you, now); K.Must(!l.Lit.Any(z => z), "another face joined in"); l.Feed(at(1, 0), 640, 480, () => me, now); K.Must(l.Say == "Too far left" && l.Facing == 0, "too far"); for (int k = 0; k < 8; k++) { double a = k * Math.PI / 4; l.Feed(at(.4 * Math.Cos(a), -.4 * Math.Sin(a)), 640, 480, () => me, now); K.Must(l.Lit[k], "side " + Learner.Side[k]); } K.Must(l.Done && l.Looks.Count == 9, "all sides");
         K.Must(Of(40) == 0 && Of(50) == 1 && Of(60) == 2 && Of(0) == 4 && Of(20) == 6 && Of(79) == 4, "marks of the ring");
-        K.Must(Unlock.Next(2, null, 0) == 2 && Unlock.Next(2, l.Looks == null ? null : at(0, 0), .6) == 3 && Unlock.Next(2, at(0, 0), .4) == 0 && !Unlock.Straight(at(.7, 0)), "three in a row");
+        // A face that never turns, off the middle, with pictures without a face in between, is learned as well; another person's isn't.
+        var q = new Learner(); var t0 = now; for (int i = 0; i < 400 && !q.Done; i++, t0 = t0.AddMilliseconds(60)) q.Feed(i % 5 == 4 ? null : at(.3, .6), 640, 480, () => me, t0); K.Must(q.Done && q.Looks.Count >= 5 && (t0 - now).TotalSeconds < 18, "a face that hardly turns"); q = new Learner(); t0 = now; for (int i = 0; i < 400; i++, t0 = t0.AddMilliseconds(60)) q.Feed(at(0, 0), 640, 480, () => i < 10 ? me : you, t0); K.Must(!q.Done && q.Looks.Count == 1, "another face was learned");
+        var dark = new byte[640 * 480 * 4]; for (int i = 0; i < dark.Length; i++) dark[i] = (byte)(5 + i / 4 % 640 % 40); K.Must(FaceEngine.Middle(dark, 640, 480) < .1, "dark"); FaceEngine.Even(dark, 640, 480); K.Must(dark[39 * 4] - dark[0] > 100, "local light"); var low = at(0, 0); low.P[7] = low.P[9] = 475; q = new Learner(); q.Feed(low, 640, 480, () => me, now); K.Must(q.Say.StartsWith("Tilt"), "chin out of the picture");
+        if (Environment.GetEnvironmentVariable("MACAM_CAM") == "1") { Look(); return; }
+        K.Must(Unlock.Next(0, at(0, 0), .4) == 0 && Unlock.Next(2, null, 0) == 2 && Unlock.Next(2, l.Looks == null ? null : at(0, 0), .6) == 3 && Unlock.Next(2, at(0, 0), .4) == 1 && !Unlock.Straight(at(.7, 0)), "three that agree");
         var kn = new List<Known> { new Known { Name = "A\tb", Looks = { me, you } } }; Faces.Save(kn); var re = Faces.Load(); K.Must(re.Count == 1 && re[0].Name == "A b" && re[0].Looks.Count == 2 && Faces.Best(re, you) == 1 && !Encoding.UTF8.GetString(File.ReadAllBytes(Store.File(Faces.File_))).Contains("A b"), "kept encrypted"); Faces.Save(new List<Known>()); K.Must(!File.Exists(Store.File(Faces.File_)) && Faces.Load().Count == 0, "removed for good");
         K.Must(File.Exists(System.IO.Path.Combine(Faces.Models, "yunet.onnx")), "models"); var en = new FaceEngine(Faces.Models); K.Must(en.Find(new byte[640 * 480 * 4], 640, 480) == null, "a face in the dark"); K.Must(Math.Abs(en.Know(new byte[640 * 480 * 4], 640, 480, at(0, 0)).Sum(z => z * z) - 1) < .01, "face numbers");
 Setup(); App.Shot(dir + "/face-start.png"); Choose(); App.Shot(dir + "/face-camera.png"); Scan(); App.Shot(dir + "/face-ready.png"); learn = l; Array.Clear(l.Lit, 3, 5); var px = new byte[640 * 480 * 4]; for (int i = 0; i < px.Length; i++) px[i] = (byte)(i / 4 % 640 / 40 * 14); Paint(px, 640, 480, 6, "Turn your head to the top right", false); App.Shot(dir + "/face-scan.png"); Paint(px, 640, 480, 6, "", true); App.Shot(dir + "/face-captured.png");

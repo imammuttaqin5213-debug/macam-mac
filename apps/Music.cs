@@ -176,16 +176,22 @@ class MusicWin : MacWin
     void Cover(Border b, Song s, double size, double round = double.NaN)
     {
         b.CornerRadius = new CornerRadius(double.IsNaN(round) ? size > 60 ? 8 : 5 : round); bool net = s != null && s.Pic != ""; int px = size > 220 ? 600 : size > 60 ? 300 : 100; var key = s == null ? "" : net ? s.Pic + "|" + px : s.Artist + "|" + s.Album; int h = 0; foreach (var c in key) h = (h * 31 + c) & 0xFFFFFF; b.Background = s == null ? (Brush)U.B(0x8E8E93, 90) : new LinearGradientBrush(U.C(Tints[h % 8]), U.C(Tints[h / 8 % 8]), 45); bool call = s != null && s.Live; b.Child = new TextBlock { Text = call ? X.Initials(s.Title) : "\uEC4F", FontFamily = call ? new FontFamily("Segoe UI Variable Display, Segoe UI") : U.Icons, FontWeight = call ? FontWeights.Bold : FontWeights.Normal, FontSize = size * (call ? .36 : .42), Foreground = Brushes.White, Opacity = .85, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        if (s == null || (App.Testing && Hits.Off) || (s.Online && !net)) return; Action<ImageSource> put = i => { if (i == null) return; b.Background = new ImageBrush(i) { Stretch = Stretch.UniformToFill }; RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.HighQuality); b.Child = null; };
-        ImageSource got; if (covers.TryGetValue(key, out got)) { put(got); return; } b.Tag = key; int tries = 0; Action ask = null; ask = () => { if (key.Equals(b.Tag)) U.Async(() => (ImageSource)Pic_(s, px), i => { if (i != null || !net) covers[key] = i; if (key.Equals(b.Tag)) put(i); if (i == null && net && !s.Live) Again(ref tries, ask); }, e => { }); }; ask();
+        if (s == null || (App.Testing && Hits.Off)) return; if (App.Testing) asked.Add(Tuple.Create(b, s.Title + " / " + s.Artist)); b.Tag = key; b.Uid = "";
+        Action<ImageSource> put = i => { if (i == null) return; b.Background = new ImageBrush(i) { Stretch = Stretch.UniformToFill }; RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.HighQuality); b.Child = null; b.Uid = ""; };
+        // Without a picture of its own: one of its kind. A station keeps its name on it.
+        Action other = () => U.Async(() => (ImageSource)Kind_(s), i => { if (i == null || !key.Equals(b.Tag) || b.Background is ImageBrush) return; put(i); b.Uid = "kind"; if (call && size > 100) b.Child = new TextBlock { Text = s.Title, FontSize = size > 160 ? 17 : 14, FontWeight = FontWeights.Bold, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = size * .6, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 8, 9) }; }, e => { });
+        if (s.Online && !net) { other(); return; } if (net && (s.Live || s.Free) && !covers.ContainsKey(key)) other();   // Their own servers can take long: meanwhile the picture of the kind.
+        ImageSource got; if (covers.TryGetValue(key, out got)) { if (got == null) other(); else put(got); return; } int tries = 0; Action ask = null; ask = () => { if (key.Equals(b.Tag)) U.Async(() => (ImageSource)Pic_(s, px), i => { if (i != null || !net) covers[key] = i; if (key.Equals(b.Tag)) put(i); if (i == null) other(); if (i == null && net && !s.Live) Again(ref tries, ask); }, e => other()); }; ask();
     }
+    static readonly List<Tuple<Border, string>> asked = new List<Tuple<Border, string>>();   // The self-check looks which stayed empty.
+    static System.Windows.Media.Imaging.BitmapSource Kind_(Song s) { try { var k = Hits.Kin(s); var i = k.Key == "" ? null : Fetch(k.Key, 300); return i == null ? null : (System.Windows.Media.Imaging.BitmapSource)Wash(i, U.C(k.Value)); } catch (System.Net.WebException) { return null; } }
     static System.Windows.Media.Imaging.BitmapSource Fetch(string pic, int px) { try { return Hits.Picture(pic, px); } catch (System.Net.WebException) { return null; } catch (Exception e) { if (e is NotSupportedException || e is FileFormatException || e is System.Runtime.InteropServices.COMException || e is ArgumentException) return null; throw; } }   // Some stations have pictures that can't be read.
     static System.Windows.Media.Imaging.BitmapSource Pic_(Song s, int px) { if (s.Pic != "") return Fetch(s.Pic, px); if (s.Online) return null; try { return Inside(s.File); } catch (FileNotFoundException) { return null; } }
     // The picture kept in the file, as Windows reads it; null when it has none.
     static System.Windows.Media.Imaging.BitmapSource Inside(string f)
     {
-        var sf = Files.Wait(Windows.Storage.StorageFile.GetFileFromPathAsync(f)); var t = Files.Wait(sf.GetThumbnailAsync(Windows.Storage.FileProperties.ThumbnailMode.MusicView, 300)); if (t == null) return null;
-        using (t) { if (t.Type != Windows.Storage.FileProperties.ThumbnailType.Image) return null; var r = new Windows.Storage.Streams.DataReader(t.GetInputStreamAt(0)); var op = r.LoadAsync((uint)t.Size); while (op.Status == Windows.Foundation.AsyncStatus.Started) System.Threading.Thread.Sleep(3); var b = new byte[t.Size]; r.ReadBytes(b); var i = new System.Windows.Media.Imaging.BitmapImage(); i.BeginInit(); i.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; i.StreamSource = new MemoryStream(b); i.EndInit(); i.Freeze(); return i; }
+        var sf = Files.Wait(Windows.Storage.StorageFile.GetFileFromPathAsync(f)); var t = Files.Wait(sf.GetThumbnailAsync(Files.Video.Contains(Path.GetExtension(f).ToLowerInvariant()) ? Windows.Storage.FileProperties.ThumbnailMode.VideosView : Windows.Storage.FileProperties.ThumbnailMode.MusicView, 300)); if (t == null) return null;
+        using (t) { if (t.Type != Windows.Storage.FileProperties.ThumbnailType.Image) return null; var r = new Windows.Storage.Streams.DataReader(t.GetInputStreamAt(0)); var op = r.LoadAsync((uint)t.Size); while (op.Status == Windows.Foundation.AsyncStatus.Started) System.Threading.Thread.Sleep(3); var b = new byte[t.Size]; r.ReadBytes(b); var i = new System.Windows.Media.Imaging.BitmapImage(); i.BeginInit(); i.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; i.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile; i.StreamSource = new MemoryStream(b); i.EndInit(); i.Freeze(); return i; }
     }
 
     // ---- Pages ----
@@ -207,7 +213,7 @@ class MusicWin : MacWin
     void Tone(Song s, Border at)
     {
         int h = 0; var key = s.Pic != "" ? s.Pic : s.Artist + "|" + s.Album; foreach (var ch in key) h = (h * 31 + ch) & 0xFFFFFF; Color c; if (tones.TryGetValue(key, out c)) { Paint_(c); return; } Paint_(U.C(Tints[h % 8])); if (App.Testing && Hits.Off) return;
-        U.Async(() => Avg(Pic_(s, 100)), v => { if (v == null) return; tones[key] = v.Value; if (paper == at && page.Content == at) Paint_(v); }, e => { });
+        U.Async(() => Avg(Pic_(s, 100) ?? Kind_(s)), v => { if (v == null) return; tones[key] = v.Value; if (paper == at && page.Content == at) Paint_(v); }, e => { });
     }
     static Color? Avg(System.Windows.Media.Imaging.BitmapSource i)
     {
@@ -270,7 +276,7 @@ class MusicWin : MacWin
     {
         var s = new StackPanel { Width = w }; var c = new Border { Width = w, Height = w }; Cover(c, pic, w, round); s.Children.Add(c); var t = U.T(name, 13); t.Margin = new Thickness(0, 7, 0, 0); t.TextTrimming = TextTrimming.CharacterEllipsis; var u = U.T(under, 12, false, "Text2"); u.TextTrimming = TextTrimming.CharacterEllipsis; if (round > 20) t.HorizontalAlignment = u.HorizontalAlignment = HorizontalAlignment.Center; s.Children.Add(t); s.Children.Add(u); var b = K.Bare(s, name, go); b.Margin = new Thickness(10, 0, 10, 18); b.VerticalAlignment = VerticalAlignment.Top; b.ContextMenu = m; return b;
     }
-    FrameworkElement Card(string k, string name, string under, double w) { var of = Of(k); return Tile(name, under, of.FirstOrDefault(), w, double.NaN, () => { if (k[0] == 'l') Go("list:" + k.Substring(2), null); else { pick = k; Draw(); } }, K.Menu(K.Item("Play", () => Start_(Of(k))), K.Item("Shuffle", () => Mixed(Of(k))), K.Item(pins.Contains(k) ? "Unpin" : "Pin", () => Pin(k)))); }
+    FrameworkElement Card(string k, string name, string under, double w) { var of = Of(k); return Tile(name, under, of.FirstOrDefault() ?? new Song { File = "http", Title = name, Artist = "", Album = "" }, w, double.NaN, () => { if (k[0] == 'l') Go("list:" + k.Substring(2), null); else { pick = k; Draw(); } }, K.Menu(K.Item("Play", () => Start_(Of(k))), K.Item("Shuffle", () => Mixed(Of(k))), K.Item(pins.Contains(k) ? "Unpin" : "Pin", () => Pin(k)))); }
     FrameworkElement Big(string k) { var f = Of(k)[0]; return Big_("NEW ALBUM", f.Album, f.Artist, f, () => { pick = k; Draw(); }); }
     FrameworkElement Big_(string kind, string name, string who, Song pic, Action go)
     {
@@ -279,7 +285,7 @@ class MusicWin : MacWin
     // A heading with a row of cards that moves sideways.
     FrameworkElement Shelf(string h, IEnumerable<FrameworkElement> cards)
     {
-        var s = new StackPanel(); var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(18, 0, 18, 0) }; var rest = cards.GetEnumerator(); Action<int> add = n => { while (n-- > 0 && rest.MoveNext()) row.Children.Add(rest.Current); }; add(8); var sv = new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        var s = new StackPanel(); var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(18, 0, 18, 0) }; var rest = cards.GetEnumerator(); Action<int> add = n => { while (n-- > 0 && rest.MoveNext()) row.Children.Add(rest.Current); }; add(every ? 500 : 8); var sv = new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         sv.PreviewMouseWheel += (o, e) => { e.Handled = true; if (Keyboard.Modifiers == ModifierKeys.Shift) sv.ScrollToHorizontalOffset(sv.HorizontalOffset - e.Delta); else ((UIElement)sv.Parent).RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent }); };
         // More cards are made only as they come near.
         sv.ScrollChanged += (o, e) => { if (sv.HorizontalOffset + sv.ViewportWidth * 2 > sv.ExtentWidth) add(4); };
@@ -312,12 +318,12 @@ class MusicWin : MacWin
     // The covers of what is in a mix, four in a square; one when there are fewer. Asked for when the card is about to be seen.
     void Faces(FrameworkElement at, Border pic, Border dim, List<Song> songs, string src)
     {
-        if (App.Testing && Hits.Off) return; var key = "mix|" + (src ?? string.Join("|", songs.Take(12).Select(s => s.File))); Action<ImageSource> put = i => { if (i == null) return; pic.Background = new ImageBrush(i) { Stretch = Stretch.UniformToFill }; RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.HighQuality); dim.Visibility = Visibility.Visible; };
+        if (App.Testing && Hits.Off) return; if (App.Testing) asked.Add(Tuple.Create(pic, src ?? "mix")); var key = "mix|" + (src ?? string.Join("|", songs.Take(12).Select(s => s.File))); Action<ImageSource> put = i => { if (i == null) return; pic.Background = new ImageBrush(i) { Stretch = Stretch.UniformToFill }; RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.HighQuality); dim.Visibility = Visibility.Visible; };
         ImageSource have; if (covers.TryGetValue(key, out have)) { put(have); return; }
         int tries = 0, t = ticket; Action ask = null; ask = () => Hits.Card(() =>
         {
-            var l = src == null ? songs : Hits.Faces(src); var i = Four(l.GroupBy(s => s.Pic != "" ? s.Pic : s.Artist + "|" + s.Album).Select(g => g.First()).Take(12).Select(s => Pic_(s, 300)).Where(x => x != null).Take(4).ToList());
-            Dispatcher.BeginInvoke((Action)(() => { if (i != null) { covers[key] = i; put(i); } else if (src != null && t == ticket) Again(ref tries, ask); }));
+            var l = src == null ? songs : Hits.Faces(src); var i = Four(l.GroupBy(s => s.Pic != "" ? s.Pic : s.Artist + "|" + s.Album).Select(g => g.First()).Take(12).Select(s => Pic_(s, 300)).Where(x => x != null).Take(4).ToList()); var kin = i != null ? null : Kind_(songs != null && songs.Count > 0 ? songs[0] : new Song { File = "http", Title = src ?? "", Artist = "", Album = "" });
+            Dispatcher.BeginInvoke((Action)(() => { if (i != null) { covers[key] = i; put(i); pic.Uid = ""; } else { put(kin); pic.Uid = "kind"; if (src != null && t == ticket) Again(ref tries, ask); } }));
         });
         waits.Add(new KeyValuePair<FrameworkElement, Action>(at, ask)); Dispatcher.BeginInvoke((Action)Near, System.Windows.Threading.DispatcherPriority.Loaded);
     }
@@ -420,7 +426,7 @@ class MusicWin : MacWin
         {
             int at = i; var z = Hits.Kinds[i]; var c = U.C(Convert.ToUInt32(z[1], 16)); var t = new Grid { Height = 88 }; t.Children.Add(new Border { CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(c) }); var pic = new Border { CornerRadius = new CornerRadius(8), Opacity = 0 }; t.Children.Add(pic);
             t.Children.Add(new TextBlock { Text = z[0], FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 8, 8) }); var b = K.Bare(t, z[0], () => Open("g:" + at)); b.Margin = new Thickness(7); b.HorizontalContentAlignment = HorizontalAlignment.Stretch; g.Children.Add(b);
-            int k = ticket, tries = 0; Action ask = null; ask = () => Ask_(() => { var d = Hits.Discs(z[2]); return d.Count == 0 ? null : Fetch(d[0].Pic, 300); }, m => { if (m == null) { if (k == ticket) Again(ref tries, ask); return; } pic.Background = new ImageBrush(Wash(m, c)) { Stretch = Stretch.UniformToFill }; pic.Opacity = 1; }); ask();
+            if (App.Testing) asked.Add(Tuple.Create(pic, "category " + z[0])); int k = ticket, tries = 0; Action ask = null; ask = () => Ask_(() => { var d = Hits.Discs(z[2]); return d.Count == 0 ? null : Fetch(d[0].Pic, 300); }, m => { if (m == null) { if (k == ticket) Again(ref tries, ask); return; } pic.Background = new ImageBrush(Wash(m, c)) { Stretch = Stretch.UniformToFill }; pic.Opacity = 1; }); ask();
         }
         s.Children.Add(g); return s;
     }
@@ -472,7 +478,7 @@ class MusicWin : MacWin
         var l = new StackPanel { Width = 300, VerticalAlignment = VerticalAlignment.Center }; var c = new Border { Width = 300, Height = 300 }; Cover(c, s, 300, 8); l.Children.Add(c); var tl = new DockPanel { Margin = new Thickness(0, 16, 0, 8) }; Button m = null; m = Tool(0xE712, "More", () => K.Drop(m, Menu_(s)), 14); var fv = Tool(favs.Contains(s.File) ? 0xE735 : 0xE734, "Favorite", () => { Fav(s); Full(true); }, 14); DockPanel.SetDock(m, System.Windows.Controls.Dock.Right); DockPanel.SetDock(fv, System.Windows.Controls.Dock.Right); tl.Children.Add(m); tl.Children.Add(fv); var n = new StackPanel(); var n1 = U.T(s.Title, 16, true); n1.TextTrimming = TextTrimming.CharacterEllipsis; var n2 = U.T(s.Artist + " \u2014 " + s.Album, 13.5, false, "Text2"); n2.TextTrimming = TextTrimming.CharacterEllipsis; n.Children.Add(n1); n.Children.Add(n2); tl.Children.Add(n); l.Children.Add(tl);
         wide = U.Range(0, 1, 0, Jump, false, double.NaN); AutomationProperties.SetName(wide, "Position"); wide.PreviewMouseLeftButtonDown += (o, e) => dragging = true; wide.PreviewMouseLeftButtonUp += (o, e) => dragging = false; if (!s.Live) l.Children.Add(wide); var tm = new DockPanel(); spent = U.T("0:00", 11, false, "Text2"); left_ = U.T(s.Live ? "LIVE" : "", 11, false, "Text2"); DockPanel.SetDock(left_, System.Windows.Controls.Dock.Right); tm.Children.Add(left_); tm.Children.Add(spent); l.Children.Add(tm);
         var b = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) }; b.Children.Add(Tool(0xE8B1, "Shuffle", () => { shuffle = !shuffle; Lit(); }, 14)); b.Children.Add(Tool(0xEB9E, "Previous", () => Step(-1), 22)); b.Children.Add(Tool(on ? 0xE769 : 0xE768, "Play or pause", () => { Toggle(); Full(true); }, 28)); b.Children.Add(Tool(0xEB9D, "Next", () => Step(1), 22)); b.Children.Add(Tool(0xE8EE, "Repeat", () => { repeat = (repeat + 1) % 3; Lit(); }, 14)); foreach (Button z in b.Children) { z.Width = z.Height = 44; z.Margin = new Thickness(4, 0, 4, 0); } l.Children.Add(b); g.Children.Add(l);
-        var r = new StackPanel { Margin = new Thickness(10, 60, 26, 20) }; Next(r); var rs = X.Scroll(r); Grid.SetColumn(rs, 1); g.Children.Add(rs); full.Content = back; full.Visibility = Visibility.Visible; if (App.Testing && Hits.Off) return; U.Async(() => Avg(Pic_(s, 100)), v => { if (v != null && full.Content == back) Dress(back.Resources, back, v.Value); }, e => { });
+        var r = new StackPanel { Margin = new Thickness(10, 60, 26, 20) }; Next(r); var rs = X.Scroll(r); Grid.SetColumn(rs, 1); g.Children.Add(rs); full.Content = back; full.Visibility = Visibility.Visible; if (App.Testing && Hits.Off) return; U.Async(() => Avg(Pic_(s, 100) ?? Kind_(s)), v => { if (v != null && full.Content == back) Dress(back.Resources, back, v.Value); }, e => { });
     }
     // The words of a song: seconds and line. -1 where the file gives no time.
     static List<KeyValuePair<double, string>> Words(string song)
@@ -536,7 +542,7 @@ class MusicWin : MacWin
         if (i < 0 || i >= queue.Count) return; qi = i; if (tv) { tv = false; tube.Pause(); } var s = queue[i]; p.Volume = blend ? 0 : volume; try { p.Open(s, () => Bytes(s), Whole(s) ? tube : null); } catch (Exception e) { if (!(e is FileNotFoundException) && !(e is UnauthorizedAccessException) && !(e is System.Runtime.InteropServices.COMException)) throw; if (++bad < 4) Step(1, true); else { bad = 0; Icon_(false); } return; } p.Play(); Icon_(true); Remember(new[] { s }); playing.Text = s.Title; by.Text = s.Artist + " \u2014 " + s.Album; Title = s.Title + " - Music"; done.Width = 0; Cover(art, s, 32); Star(); Mark(); Panes();
         Play_ n; if (!plays.TryGetValue(s.File, out n)) plays[s.File] = n = new Play_(); n.Count++; n.Last = DateTime.Now; Store.Write("music-plays.txt", plays.Select(x => new[] { x.Key, x.Value.Count.ToString(), Store.D(x.Value.Last) }));
     }
-    static byte[] Bytes(Song s) { var i = Pic_(s, 300); if (i == null) return null; var e = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 90 }; e.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(i)); using (var m = new MemoryStream()) { e.Save(m); return m.ToArray(); } }
+    static byte[] Bytes(Song s) { var i = Pic_(s, 300) ?? Kind_(s); if (i == null) return null; var e = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 90 }; e.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(i)); using (var m = new MemoryStream()) { e.Save(m); return m.ToArray(); } }
     // The queue is over: songs like the last one go on.
     void More_()
     {
@@ -572,6 +578,22 @@ class MusicWin : MacWin
         foreach (var v in new[] { "Home", "New", "Radio", "Albums", "Artists", "Made for You", "All Playlists", "Search" }) { Go(v, null); if (v == "Search") { find.Text = "iwan"; } App.Shot(dir + "/music-" + v.ToLower().Replace(' ', '-') + ".png"); } find.Text = ""; Go("Albums", "a:Swami"); App.Shot(dir + "/music-album.png"); Theme(true); Go("Home", null); App.Shot(dir + "/music-light.png"); Directory.Delete(Store.Dir, true);
     }
 
+    // MACAM_LIVE=3: every cover of every page, also those further down and to the side, must have a picture.
+    static bool every;
+    void Audit(string dir)
+    {
+        every = true; App.Patience = 1; var song = Hits.Songs("top:" + Hits.Land)[0]; var part = Environment.GetEnvironmentVariable("MACAM_PART") ?? ""; int bare = 0; var todo = new List<Tuple<string, Action>>();
+        foreach (var v in new[] { "Home", "New", "Radio", "Search", "All Playlists", "Made for You", "Music Videos", "Recently Added", "Artists", "Albums", "Songs", "Favorite Songs" }) { var n = v; todo.Add(Tuple.Create(n, (Action)(() => Go(n, null)))); }
+        for (int i = 0; i < Hits.Kinds.Length; i++) { int k = i; todo.Add(Tuple.Create("Kind " + Hits.Kinds[k][0], (Action)(() => Go("Search", "g:" + k)))); } foreach (var l in Hits.Lists) { var x = l; todo.Add(Tuple.Create("List " + x[1], (Action)(() => { Go("Favorite Songs", null); Open(Key_(x[3], x[1], x[2])); }))); }
+        todo.Add(Tuple.Create("Artist", (Action)(() => { Go("Favorite Songs", null); OpenArtist(song); }))); todo.Add(Tuple.Create("Album", (Action)(() => { Go("Favorite Songs", null); OpenAlbum(song); }))); todo.Add(Tuple.Create("Find", (Action)(() => { mine = false; Go("Search", null); find.Text = "sheila on 7"; })));
+        foreach (var t in todo.Where(t => System.Text.RegularExpressions.Regex.IsMatch(t.Item1, "^(" + part + ")")))
+        {
+            asked.Clear(); t.Item2(); var w = System.Diagnostics.Stopwatch.StartNew(); Func<List<Tuple<Border, string>>> bareNow = () => asked.Where(a => !(a.Item1.Background is ImageBrush) && a.Item1.IsVisible).ToList();
+            do { foreach (var x in waits.ToList()) { waits.Remove(x); x.Value(); } App.Pump(); } while (w.ElapsedMilliseconds < 1500 || (w.ElapsedMilliseconds < 40000 && (waits.Count > 0 || U.Pending > 0 || bareNow().Count > 0)));
+            var no = bareNow(); bare += no.Count; Console.WriteLine(t.Item1 + ": covers " + asked.Count + ", of the kind " + asked.Count(a => a.Item1.Uid == "kind") + ", empty " + no.Count + " in " + w.ElapsedMilliseconds / 1000 + "s" + (no.Count == 0 ? "" : ": " + string.Join("; ", no.Take(6).Select(a => a.Item2)))); if (!t.Item1.StartsWith("List")) App.Shot(dir + "/all-" + t.Item1.Replace('/', '-') + ".png"); find.Text = "";
+        }
+        every = false; K.Must(bare == 0, bare + " covers are empty");
+    }
     // Reading the answers of the catalog, from samples; with MACAM_LIVE=1 also the real pages.
     void Catalog(string dir)
     {
@@ -581,6 +603,7 @@ class MusicWin : MacWin
         Remember(b, true); K.Must(all.Contains(b[0]) && Store.Read("music-online.txt").Count == 1, "added to library"); Remember(b, false); K.Must(!all.Contains(b[0]), "removed from library"); K.Must(Hits.Lists.Select(l => l[1] + l[3]).Distinct().Count() == Hits.Lists.Length, "lists differ");
         Full(true); App.Shot(dir + "/music-full.png"); Full(false); if (Hits.Off) return; var was = disk; disk = new List<Song>(); Join(); App.Patience = 9; find.Text = "";
         if (Environment.GetEnvironmentVariable("MACAM_LIVE") == "1") { Height = 5200; App.Patience = 14; foreach (var v in new[] { "Home", "New", "Radio", "Search", "All Playlists", "Made for You", "Music Videos" }) { var w = System.Diagnostics.Stopwatch.StartNew(); Go(v, null); UpdateLayout(); K.Must(w.ElapsedMilliseconds < 900, v + " opens slowly: " + w.ElapsedMilliseconds); var till7 = DateTime.Now.AddSeconds(8); do App.Shot(dir + "/live-" + v.ToLower().Replace(' ', '-') + ".png"); while (DateTime.Now < till7); } disk = was; Join(); return; }
+        if (Environment.GetEnvironmentVariable("MACAM_LIVE") == "3") { Audit(dir); disk = was; Join(); return; }
         App.Patience = 15; foreach (var l in new[] { Hits.Lists[0], Hits.Lists[1], Hits.Lists.First(x => x[3] == "free:") }) { Open(Key_(l[3], l[1], l[2])); App.Shot(dir + "/live-list-" + l[3].Substring(0, 3) + ".png"); K.Must(got.ContainsKey(pick) && got[pick].Count > 20, l[1] + " is empty"); } var one = got[pick]; queue = got[Key_("top:id", Hits.Lists[0][1], Hits.Lists[0][2])].ToList(); qi = 0; Full(true); App.Shot(dir + "/live-full.png"); Full(false); OpenArtist(queue[0]); App.Shot(dir + "/live-artist.png"); Go("Search", "g:2"); App.Shot(dir + "/live-kind.png"); Go("Search", null); find.Text = "sheila on 7"; var till = DateTime.Now.AddSeconds(1); while (DateTime.Now < till) App.Shot(dir + "/live-find.png"); App.Shot(dir + "/live-find.png");
         // Really plays, without sound: a preview, a full song and a station.
         double loud = volume; volume = 0; foreach (var s in new[] { queue[0], one[0], Hits.Songs("radio:countrycode=ID")[0] }) { p.Volume = 0; p.Open(s, () => null); p.Play(); var end = DateTime.Now.AddSeconds(15); while (p.Position < 1 && DateTime.Now < end) System.Threading.Thread.Sleep(100); K.Must(p.Position >= 1, "does not play: " + s.Title); Console.WriteLine("plays " + s.File.Substring(0, 30) + " length " + (int)p.Length); p.Stop(); } volume = loud; find.Text = ""; disk = was; Join(); App.Patience = 6;

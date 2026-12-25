@@ -86,7 +86,7 @@ static class App
         if (Environment.GetEnvironmentVariable("MACAM_FLIP") == "1") { bool was = Win.IsLight; var w = System.Diagnostics.Stopwatch.StartNew(); Win.Theme(!was); var a = w.ElapsedMilliseconds; Win.UpdateLayout(); Console.WriteLine("turn " + a + "+" + (w.ElapsedMilliseconds - a) + " ms " + System.IO.Path.GetFileName(file)); for (int i = 0; i < 12; i++) Pump(); Save(file); Win.Theme(was); Pump(); return; }
         Save(file);
     }
-    static void Pump() { var f = new DispatcherFrame(); Win.Dispatcher.BeginInvoke((Action)(() => f.Continue = false), DispatcherPriority.ApplicationIdle); Dispatcher.PushFrame(f); Thread.Sleep(25); }
+    public static void Pump() { var f = new DispatcherFrame(); Win.Dispatcher.BeginInvoke((Action)(() => f.Continue = false), DispatcherPriority.ApplicationIdle); Dispatcher.PushFrame(f); Thread.Sleep(25); }
     static void Save(string file)
     {
         var r = new RenderTargetBitmap((int)Win.ActualWidth, (int)Win.ActualHeight, 96, 96, PixelFormats.Pbgra32); r.Render((Visual)Win.Content);
