@@ -144,7 +144,7 @@ It downloads both official sources, applies `tambalan.py`, builds for 64-bit and
 
 The changes:
 
-- **MacOS Minimize Animation:** windows marked `MacamMacApp` get the genie although they draw their own title bar, and the dock mod's window buttons show in the animated picture.
+- **MacOS Minimize Animation:** windows marked `MacamMacApp` get the genie although they draw their own title bar, and the dock mod's window buttons show in the animated picture. See-through parts no longer turn black while a window opens or closes.
 - **Translucent Windows:** in Light mode the blur gets a pale blend, so dark text stays readable, and it changes with the theme.
 
 ## Voice helper

@@ -154,7 +154,8 @@ class MacWin : Window
         bool stay = !App.Testing && !Environment.GetCommandLineArgs().Any(x => x.StartsWith("--pick="));
         if (stay) SourceInitialized += (s, e) => { if (WindowStartupLocation == WindowStartupLocation.Manual) { stay = false; return; } var r = Spot(Reg.Str(Spots, title, ""), new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight)); if (r != null) { Left = r.Value.Left; Top = r.Value.Top; if (!Fixed && double.IsInfinity(MaxWidth)) { Width = Math.Max(MinWidth, r.Value.Width); Height = Math.Max(MinHeight, r.Value.Height); } } Avoid(); };
         if (stay) Closing += (s, e) => { var r = unzoomed ?? (WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds); if (moved != null && r.TopLeft == moved.Value) r.Location = meant; if (stay && !r.IsEmpty) Reg.Set(Spots, title, string.Join(",", new[] { r.Left, r.Top, r.Width, r.Height }.Select(v => ((int)v).ToString()))); };
-        if (Alive) { root.Opacity = 0; ContentRendered += (s, e) => { root.Opacity = 1; Appear(root, .94, 220); }; }
+        // When the genie opens the window (it's cloaked meanwhile) it takes a picture of it: the page must be all there by then, not half faded in.
+        if (Alive) root.Opacity = 0; ContentRendered += (s, e) => { var hw = new WindowInteropHelper(this).Handle; int cloaked; root.Opacity = 1; if (DwmGetWindowAttribute(hw, 14, out cloaked, 4) != 0 || cloaked == 0) Appear(root, .94, 220); Dispatcher.BeginInvoke((Action)(() => SetPropW(hw, "MacamMacReady", (IntPtr)1)), DispatcherPriority.ContextIdle); };
         LocationChanged += (s, e) => PlaceWall(); SizeChanged += (s, e) => PlaceWall();
         SystemEvents.UserPreferenceChanged += Pref; Closed += (s, e) => SystemEvents.UserPreferenceChanged -= Pref; if (!App.Testing) Heed();
     }
@@ -239,7 +240,7 @@ class MacWin : Window
         wall.Background = wallBrush = new ImageBrush(b) { Stretch = Stretch.Fill, TileMode = TileMode.FlipXY }; PlaceWall();
     }
     // What reaches the corner of the window is cut round with it.
-    void Round() { var g = (Grid)Frame.Child; double r = Frame.CornerRadius.TopLeft; g.Clip = new RectangleGeometry(new Rect(0, 0, g.ActualWidth, g.ActualHeight), r, r); }
+    void Round() { var g = (Grid)Frame.Child; double r = Frame.CornerRadius.TopLeft; g.Clip = new RectangleGeometry(new Rect(0, 0, g.ActualWidth, g.ActualHeight), r, r); Inset(); }
     void PlaceWall()
     {
         if (wallBrush == null || wall.ActualWidth < 1) return; double W = SystemParameters.PrimaryScreenWidth, H = SystemParameters.PrimaryScreenHeight;
@@ -339,7 +340,8 @@ class MacWin : Window
         else { MaxWidth = MinWidth = Width = w; MaxHeight = MinHeight = Height = h; }
     }
     // Tells the minimize animation how wide the see-through margin is, in pixels, so it leaves it out.
-    void Inset() { var src = PresentationSource.FromVisual(this); if (src != null) SetPropW(new WindowInteropHelper(this).Handle, "MacamMacInset", (IntPtr)(int)Math.Round(Edge * src.CompositionTarget.TransformToDevice.M11)); }
+    // For the genie: the see-through margin and the round corners.
+    void Inset() { var src = PresentationSource.FromVisual(this); if (src == null) return; var hw = new WindowInteropHelper(this).Handle; double k = src.CompositionTarget.TransformToDevice.M11; SetPropW(hw, "MacamMacInset", (IntPtr)(int)Math.Round(Edge * k)); SetPropW(hw, "MacamMacRound", (IntPtr)(int)Math.Round(Frame.CornerRadius.TopLeft * k)); }
     // Close: the window first goes down into the Dock like a minimize (the genie), then the app quits.
     void Quit()
     {

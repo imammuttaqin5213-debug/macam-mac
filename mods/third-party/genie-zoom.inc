@@ -38,8 +38,8 @@ static DWORD WINAPI MacZoomThread(LPVOID param) {
             HDC screen = GetDC(nullptr);
             BITMAPINFO bi{};
             bi.bmiHeader = {sizeof(BITMAPINFOHEADER), ww, -wh, 1, 32};
-            void* bits = nullptr;
-            HBITMAP snap = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+            void *bits = nullptr, *seen = nullptr;
+            HBITMAP snap = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &seen, nullptr, 0);
             bi.bmiHeader.biWidth = std::max(tw, fw);
             bi.bmiHeader.biHeight = -std::max(th, fh);
             HBITMAP frame = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
@@ -50,6 +50,8 @@ static DWORD WINAPI MacZoomThread(LPVOID param) {
             if (ghost) {
                 HGDIOBJ o1 = SelectObject(snapDC, snap), o2 = SelectObject(frameDC, frame);
                 PrintWindow(h, snapDC, PW_RENDERFULLCONTENT);
+                GdiFlush();
+                MacGenieFillGlass(h, (DWORD*)seen, (size_t)ww * wh);
                 SetStretchBltMode(frameDC, COLORONCOLOR);
                 LARGE_INTEGER f, t0, t;
                 QueryPerformanceFrequency(&f);

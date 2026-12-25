@@ -41,6 +41,12 @@ def genie(s):
     s = edit(s, "        BOOL screenGrab = isClosing && GetForegroundWindow() == hWnd &&",
              "        BOOL screenGrab = isClosing && GetForegroundWindow() == hWnd && !GetPropW(hWnd, L\"MacamMacInset\") &&",
              "no screen grab of a Mac app's margin")
+    s = edit(s, "    // Rising genie; reveals the real window at teardown the same way it was hidden.\n",
+             "    // Local change: a Mac app says when its page is all there.\n"
+             "    for (int i = 0; i < 40 && GetPropW(hWnd, L\"MacamMacApp\") && !GetPropW(hWnd, L\"MacamMacReady\") &&\n"
+             "                    !g_unloading.load(std::memory_order_relaxed); ++i) {\n        Sleep(25);\n    }\n"
+             "    if (GetPropW(hWnd, L\"MacamMacReady\")) Sleep(20);\n\n"
+             "    // Rising genie; reveals the real window at teardown the same way it was hidden.\n", "wait for a Mac app's page")
     zoom = (HERE / "genie-zoom.inc").read_text(encoding="utf-8")
     s = edit(s, "BOOL WINAPI ShowWindow_Hook(HWND hWnd, int nCmdShow) {\n",
              zoom + "BOOL WINAPI ShowWindow_Hook(HWND hWnd, int nCmdShow) {\n", "zoom code")
@@ -55,7 +61,8 @@ def genie(s):
              "        return MacZoom(hWnd, [&] { return DefWindowProcW_Original(hWnd, Msg, wParam, lParam); });\n    }\n"
              "    if (Msg == WM_SHOWWINDOW && wParam && !IsIconic(hWnd)) {\n", "zoom on the green button")
     return edit(s, "        CopySnapshot(pTempBits);\n",
-                "        CopySnapshot(pTempBits);\n        MacGenieDrawLights(hWnd, rect, data->pBits, w, h);\n",
+                "        CopySnapshot(pTempBits);\n        if (!screenGrab) MacGenieFillGlass(hWnd, (DWORD*)data->pBits, (size_t)w * h);\n"
+                "        MacGenieRoundCorners(hWnd, (DWORD*)data->pBits, w, h);\n        MacGenieDrawLights(hWnd, rect, data->pBits, w, h);\n",
                 "the buttons in the window's picture")
 
 

@@ -73,6 +73,7 @@ class Cam : IDisposable
         if (why != null) throw why; var s = cap.FrameSources.Values.FirstOrDefault(x => x.Info.SourceKind == MediaFrameSourceKind.Color && x.Info.MediaStreamType == Windows.Media.Capture.MediaStreamType.VideoPreview) ?? cap.FrameSources.Values.FirstOrDefault(x => x.Info.SourceKind == MediaFrameSourceKind.Color); if (s == null) { cap.Dispose(); throw new InvalidOperationException("No color camera was found."); }
         reader = Files.Wait(cap.CreateFrameReaderAsync(s, Windows.Media.MediaProperties.MediaEncodingSubtypes.Bgra8)); reader.FrameArrived += Arrived; var st = Files.Wait(reader.StartAsync()); if (st != MediaFrameReaderStartStatus.Success) { Dispose(); throw new InvalidOperationException("The camera did not start (" + st + ")."); }
         bool auto; var ex = cap.VideoDeviceController.Exposure; if (ex.Capabilities.AutoModeSupported && ex.TryGetAuto(out auto) && !auto && ex.TrySetAuto(true)) { var b = cap.VideoDeviceController.BacklightCompensation; if (b.Capabilities.Supported) b.TrySetValue(b.Capabilities.Default); }   // Left so by a run that was ended.
+        if (Reg.Int(Key, "faceDark", 0) != 0) Light(0, true);   // It was dark the last time: no need to find that out again.
     }
     static MediaCapture Begin(string id, MediaCaptureSharingMode m)
     {
@@ -86,7 +87,7 @@ class Cam : IDisposable
             {
                 var sb = f == null || f.VideoMediaFrame == null ? null : f.VideoMediaFrame.SoftwareBitmap; if (sb == null) return; byte[] px; int w, h;
                 using (var b = Windows.Graphics.Imaging.SoftwareBitmap.Convert(sb, Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Ignore)) { w = b.PixelWidth; h = b.PixelHeight; var buf = new Windows.Storage.Streams.Buffer((uint)(w * h * 4)); b.CopyToBuffer(buf); px = new byte[buf.Length]; using (var dr = Windows.Storage.Streams.DataReader.FromBuffer(buf)) dr.ReadBytes(px); }
-                var mid = FaceEngine.Middle(px, w, h); Dark = mid < .35; Light(mid); got(Dark ? Clear(px, w, h) : px, w, h);
+                var mid = FaceEngine.Middle(px, w, h); Dark = !double.IsNaN(up) || mid < .35; Light(mid); got(Dark ? Clear(px, w, h) : px, w, h);
             }
         }
         catch (Exception e) { if (!over) App.Log(e); } finally { System.Threading.Monitor.Exit(one); }
@@ -94,9 +95,10 @@ class Cam : IDisposable
     // The camera sets its light by the whole picture, so a lamp behind makes the face dark. Then it gets a longer exposure, until it's let go:
     // the settings belong to the camera, and other apps would find them changed.
     double up = double.NaN, back; int age; readonly object knobs = new object(); volatile bool busy, dark;
-    void Light(double mid)
+    const string Key = @"HKCU\Software\MacamMac";
+    void Light(double mid, bool now = false)
     {
-        if (busy || ++age < 3 || (double.IsNaN(up) ? mid >= .3 : mid <= .65)) return; busy = true; System.Threading.ThreadPool.QueueUserWorkItem(x => { try { Turn(); } catch (Exception e) { App.Log(e); } age = 0; busy = false; });   // Not on the camera's own thread: that one would wait for itself.
+        if (busy || (++age < 3 && !now) || (double.IsNaN(up) ? mid >= .3 : mid <= .65)) return; busy = true; System.Threading.ThreadPool.QueueUserWorkItem(x => { try { Turn(); } catch (Exception e) { App.Log(e); } age = 0; busy = false; });   // Not on the camera's own thread: that one would wait for itself.
     }
     void Turn()
     {
@@ -107,10 +109,10 @@ class Cam : IDisposable
         }
     }
     // Gives the camera its own light back; nothing changes it after that.
-    public void Unlight() { lock (knobs) { if (dark) return; dark = true; if (double.IsNaN(up)) return; cap.VideoDeviceController.Exposure.TrySetAuto(true); var b = cap.VideoDeviceController.BacklightCompensation; if (b.Capabilities.Supported) b.TrySetValue(back); } }
+    public void Unlight() { lock (knobs) { if (dark) return; dark = true; int was = !double.IsNaN(up) && up > cap.VideoDeviceController.Exposure.Capabilities.Default ? 1 : 0; if (Reg.Int(Key, "faceDark", 0) != was) Reg.Set(Key, "faceDark", was); if (double.IsNaN(up)) return; cap.VideoDeviceController.Exposure.TrySetAuto(true); var b = cap.VideoDeviceController.BacklightCompensation; if (b.Capabilities.Supported) b.TrySetValue(back); } }
     // In a dark room, or with a lamp behind: the last three pictures together have less noise, and then each part gets its own light.
     public static bool Dark; byte[] a1 = new byte[0], a2 = new byte[0];
-    byte[] Clear(byte[] px, int w, int h) { var o = new byte[px.Length]; bool three = double.IsNaN(up) && a1.Length == px.Length && a2.Length == px.Length; for (int i = 0; i < o.Length; i++) o[i] = three ? (byte)((px[i] + a1[i] + a2[i]) / 3) : px[i]; a2 = a1; a1 = px; FaceEngine.Even(o, w, h); return o; }
+    byte[] Clear(byte[] px, int w, int h) { var o = new byte[px.Length]; bool three = a1.Length == px.Length && a2.Length == px.Length; byte[] b1 = a1, b2 = a2; if (three) System.Threading.Tasks.Parallel.For(0, h, y => { for (int i = y * w * 4, z = i + w * 4; i < z; i++) o[i] = (byte)((px[i] + b1[i] + b2[i]) / 3); }); else px.CopyTo(o, 0); a2 = a1; a1 = px; FaceEngine.Even(o, w, h); return o; }
     public void Dispose() { Unlight(); lock (one) { if (over) return; over = true; } reader.Dispose(); cap.Dispose(); }
 }
 
@@ -130,7 +132,7 @@ static class Unlock
                 if (ready.IsFaulted) { done.Set(); return; } if (!ready.IsCompleted) return; var e = ready.Result; if (said != 0) return; var f = e.Find(px, w, h); said = j.Next(f, () => e.Know(px, w, h, f)); if (said != 0) done.Set();
             })) {
                 // Out at once: closing the camera takes almost a second, and it closes with the program anyway.
-                int code = System.Threading.WaitHandle.WaitAny(new System.Threading.WaitHandle[] { done, stop }, 20000) != 0 ? 3 : ready.IsFaulted ? 4 : said > 0 ? Open : Other; cam.Unlight(); Environment.Exit(code); return code;
+                int code = System.Threading.WaitHandle.WaitAny(new System.Threading.WaitHandle[] { done, stop }, 20000) != 0 ? 3 : ready.IsFaulted ? 4 : said > 0 ? Open : Other; cam.Unlight(); try { File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mac-face.log"), DateTime.Now.ToString("HH:mm:ss") + " code " + code + ": " + j + (Cam.Dark ? ", dark" : "") + ", ms " + (int)(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds); } catch (IOException) { } Environment.Exit(code); return code;
             }
         }
         catch (Exception x) { App.Log(x); return 4; }
@@ -141,15 +143,17 @@ static class Unlock
 class Judge
 {
     // Pictures joined to one, and how many of those may be a stranger's before it's over.
-    public const int Join = 7, Tries = 12; readonly List<Known> known; readonly List<float[]> last = new List<float[]>(); int strange; public double Like;
+    public const int Join = 5, Tries = 12; readonly List<Known> known; readonly List<float[]> last = new List<float[]>(); int strange, all, none, bad; double top; public double Like;
     public Judge(List<Known> l) { known = l; }
+    // Numbers only, to see why somebody wasn't let in.
+    public override string ToString() { return "pictures " + all + ", without a face " + none + ", turned or unclear " + bad + ", not alike " + strange + ", most alike " + top.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture); }
     public static bool Good(Face f) { return f != null && f.Score >= .7 && f.W >= 70 && Math.Abs(f.Turn) < .45; }
     // 1: known; -1: somebody else; 0: not sure yet. Pictures without a clear face don't count, but after them it begins anew: somebody else may have come.
     public int Next(Face f, Func<float[]> know)
     {
-        if (f == null) { last.Clear(); return 0; } if (!Good(f)) return 0; last.Add(know()); if (last.Count > Join) last.RemoveAt(0); if (last.Count < Join) return 0;
+        all++; if (f == null) { none++; last.Clear(); return 0; } if (!Good(f)) { bad++; return 0; } last.Add(know()); if (last.Count > Join) last.RemoveAt(0); if (last.Count < Join) return 0;
         // Nearly every picture has to agree by itself too: a few good ones can't carry a stranger's.
-        Like = Faces.Best(known, FaceEngine.Mean(last)); if (Like >= FaceEngine.Same && last.Count(x => Faces.Best(known, x) >= FaceEngine.Same - .2) >= Join - 1) return 1; return ++strange >= Tries ? -1 : 0;
+        Like = Faces.Best(known, FaceEngine.Mean(last)); top = Math.Max(top, Like); if (Like >= FaceEngine.Same && last.Count(x => Faces.Best(known, x) >= FaceEngine.Same - .2) >= Join - 1) return 1; return ++strange >= Tries ? -1 : 0;
     }
 }
 

@@ -87,7 +87,7 @@ class MusicWin : MacWin
     }
     // Parts of the page are asked for when they are about to be seen.
     readonly List<KeyValuePair<FrameworkElement, Action>> waits = new List<KeyValuePair<FrameworkElement, Action>>();
-    void Near() { foreach (var w in waits.ToList()) { if (!w.Key.IsDescendantOf(this)) continue; double y = w.Key.TranslatePoint(new Point(), page).Y; if (y > page.ActualHeight + 350) continue; waits.Remove(w); w.Value(); } }
+    void Near() { foreach (var w in waits.ToList()) { if (!w.Key.IsDescendantOf(this)) continue; double y = w.Key.TranslatePoint(new Point(), page).Y; if (y > page.ActualHeight + 1000) continue; waits.Remove(w); w.Value(); } }
     static FrameworkElement Gray() { var s = new StackPanel { Margin = new Thickness(28, 6, 0, 0), IsHitTestVisible = false }; s.Children.Add(U.Dyn(new Border { Width = 130, Height = 14, CornerRadius = new CornerRadius(7), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) }, Border.BackgroundProperty, "Ctl")); var g = new StackPanel { Orientation = Orientation.Horizontal }; for (int i = 0; i < 6; i++) g.Children.Add(U.Dyn(new Border { Width = 150, Height = 150, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 20, 0) }, Border.BackgroundProperty, "Ctl")); s.Children.Add(g); return s; }
     static string Key_(string src, string name, string about) { return "n:" + src + Cut + name + Cut + about; }
     void Open(string key) { if (pick != null) trail.Push(pick); pick = key; Draw(); }
@@ -167,7 +167,7 @@ class MusicWin : MacWin
                 else { var s = Read(f); o.Add(s); }
             }
             Store.Write("music.txt", o.Select(s => new[] { s.File, s.Title, s.Artist, s.Album, s.Secs.ToString(System.Globalization.CultureInfo.InvariantCulture), Store.D(s.Added), File.GetLastWriteTimeUtc(s.File).Ticks.ToString() })); return o;
-        }, r => { looking = false; disk = r; Join(); if (pick == null && view != "Search" && view != "Radio" && !view.StartsWith("pin:n:")) Draw(); });
+        }, r => { looking = false; disk = r; Join(); Warm(); if (pick == null && view != "Search" && view != "Radio" && !view.StartsWith("pin:n:")) Draw(); });
     }
 
     // ---- Pictures of the songs ----
@@ -322,11 +322,22 @@ class MusicWin : MacWin
         ImageSource have; if (covers.TryGetValue(key, out have)) { put(have); return; }
         int tries = 0, t = ticket; Action ask = null; ask = () => Hits.Card(() =>
         {
-            var l = src == null ? songs : Hits.Faces(src); var i = Four(l.GroupBy(s => s.Pic != "" ? s.Pic : s.Artist + "|" + s.Album).Select(g => g.First()).Take(12).Select(s => Pic_(s, 300)).Where(x => x != null).Take(4).ToList()); var kin = i != null ? null : Kind_(songs != null && songs.Count > 0 ? songs[0] : new Song { File = "http", Title = src ?? "", Artist = "", Album = "" });
-            Dispatcher.BeginInvoke((Action)(() => { if (i != null) { covers[key] = i; put(i); pic.Uid = ""; } else { put(kin); pic.Uid = "kind"; if (src != null && t == ticket) Again(ref tries, ask); } }));
+            var i = Card_(songs, src); if (i != null && src != null) Hits.Keep(src, i);
+            Dispatcher.BeginInvoke((Action)(() => { if (covers.ContainsKey(key)) return; if (i != null) { covers[key] = i; put(i); pic.Uid = ""; } else if (src != null && t == ticket) Again(ref tries, ask); }));
         });
-        waits.Add(new KeyValuePair<FrameworkElement, Action>(at, ask)); Dispatcher.BeginInvoke((Action)Near, System.Windows.Threading.DispatcherPriority.Loaded);
+        // The kept picture at once; without one the picture of its kind until its own is there.
+        Action kin = () => U.Async(() => (ImageSource)Kind_(songs != null && songs.Count > 0 ? songs[0] : new Song { File = "http", Title = src ?? "", Artist = "", Album = "" }), i => { if (i == null || covers.ContainsKey(key)) return; put(i); pic.Uid = "kind"; }, e => { });
+        Action first = () => { if (src == null) { kin(); ask(); return; } U.Async(() => (ImageSource)Hits.Kept(src), i => { if (i != null) { covers[key] = i; put(i); if (Hits.Old(src)) ask(); } else { kin(); ask(); } }, e => ask()); };
+        waits.Add(new KeyValuePair<FrameworkElement, Action>(at, first)); Dispatcher.BeginInvoke((Action)Near, System.Windows.Threading.DispatcherPriority.Loaded);
     }
+    // The first four pictures at the same time; more only when one of them is missing.
+    static System.Windows.Media.Imaging.BitmapSource Card_(List<Song> songs, string src)
+    {
+        var l = (src == null ? songs : Hits.Faces(src)).GroupBy(s => s.Pic != "" ? s.Pic : s.Artist + "|" + s.Album).Select(g => g.First()).Take(12).ToList(); var o = l.Take(4).AsParallel().AsOrdered().WithDegreeOfParallelism(4).WithExecutionMode(ParallelExecutionMode.ForceParallelism).Select(s => Pic_(s, 300)).Where(x => x != null).ToList(); if (o.Count < 4) o.AddRange(l.Skip(4).Select(s => Pic_(s, 300)).Where(x => x != null).Take(4 - o.Count)); return Four(o);
+    }
+    // Soon after the start the cards that were never seen get their pictures too.
+    static bool warm;
+    static void Warm() { if (warm || App.Testing) return; warm = true; U.Async(() => { System.Threading.Thread.Sleep(3000); return Hits.Lists.Select(x => x[3]).Distinct().Where(x => !Hits.Has(x) && (Art.Of.ContainsKey(x) || x.StartsWith("free:") || x.StartsWith("top:"))).Reverse().ToList(); }, l => { foreach (var x in l) { var src = x; Hits.Card(() => { if (Hits.Has(src)) return; var i = Card_(null, src); if (i != null) Hits.Keep(src, i); }); } }, e => { }); }
     static System.Windows.Media.Imaging.BitmapSource Four(List<System.Windows.Media.Imaging.BitmapSource> l)
     {
         if (l.Count == 0) return null; if (l.Count < 4) return l[0]; const int n = 220; var all4 = new byte[n * 2 * n * 2 * 4];
@@ -589,8 +600,8 @@ class MusicWin : MacWin
         foreach (var t in todo.Where(t => System.Text.RegularExpressions.Regex.IsMatch(t.Item1, "^(" + part + ")")))
         {
             asked.Clear(); t.Item2(); var w = System.Diagnostics.Stopwatch.StartNew(); Func<List<Tuple<Border, string>>> bareNow = () => asked.Where(a => !(a.Item1.Background is ImageBrush) && a.Item1.IsVisible).ToList();
-            do { foreach (var x in waits.ToList()) { waits.Remove(x); x.Value(); } App.Pump(); } while (w.ElapsedMilliseconds < 1500 || (w.ElapsedMilliseconds < 40000 && (waits.Count > 0 || U.Pending > 0 || bareNow().Count > 0)));
-            var no = bareNow(); bare += no.Count; Console.WriteLine(t.Item1 + ": covers " + asked.Count + ", of the kind " + asked.Count(a => a.Item1.Uid == "kind") + ", empty " + no.Count + " in " + w.ElapsedMilliseconds / 1000 + "s" + (no.Count == 0 ? "" : ": " + string.Join("; ", no.Take(6).Select(a => a.Item2)))); if (!t.Item1.StartsWith("List")) App.Shot(dir + "/all-" + t.Item1.Replace('/', '-') + ".png"); find.Text = "";
+            long cards_ = -1; do { foreach (var x in waits.ToList()) { waits.Remove(x); x.Value(); } App.Pump(); if (cards_ < 0 && asked.Where(a => !a.Item2.Contains(" / ")).All(a => a.Item1.Uid == "" && a.Item1.Background is ImageBrush)) cards_ = w.ElapsedMilliseconds; } while (w.ElapsedMilliseconds < 1500 || (w.ElapsedMilliseconds < 40000 && (waits.Count > 0 || U.Pending > 0 || bareNow().Count > 0)));
+            var no = bareNow(); bare += no.Count; Console.WriteLine(t.Item1 + ": covers " + asked.Count + ", of the kind " + asked.Count(a => a.Item1.Uid == "kind") + " (cards: " + string.Join("; ", asked.Where(a => a.Item1.Uid == "kind" && !a.Item2.Contains(" / ")).Select(a => a.Item2)) + "), the cards after " + cards_ + " ms, empty " + no.Count + " in " + w.ElapsedMilliseconds / 1000 + "s" + (no.Count == 0 ? "" : ": " + string.Join("; ", no.Take(6).Select(a => a.Item2)))); if (!t.Item1.StartsWith("List")) App.Shot(dir + "/all-" + t.Item1.Replace('/', '-') + ".png"); find.Text = "";
         }
         every = false; K.Must(bare == 0, bare + " covers are empty");
     }

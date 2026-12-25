@@ -54,3 +54,45 @@ void MacGenieDrawLights(HWND hWnd, const RECT& rect, void* bits, int w, int h) {
     if (dc) DeleteDC(dc);
     SetThreadDpiAwarenessContext(old);
 }
+
+// Local change: PrintWindow paints black where a window lets something else through.
+// Glass windows get the color of the theme there, so that no dark box flies along.
+void MacGenieFillGlass(HWND hWnd, DWORD* px, size_t n) {
+    WCHAR cls[32] = L"";
+    GetClassNameW(hWnd, cls, 32);
+    if (!GetPropW(hWnd, L"TranslucentWindowsBlur") && wcscmp(cls, L"CabinetWClass") != 0) return;
+    DWORD light = 0, size = sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    // In Dark mode the glass' own thin tint is nearly black as well.
+    const DWORD most = light ? 0 : 16;
+    auto bare = [most](DWORD p) {
+        return (p & 255) <= most && (p >> 8 & 255) <= most && (p >> 16 & 255) <= most;
+    };
+    size_t count = 0;
+    for (size_t i = 0; i < n; i++) count += bare(px[i]);
+    if (count * 10 < n * 3) return;  // It has a background of its own: black is black.
+    for (size_t i = 0; i < n; i++) {
+        if (bare(px[i])) px[i] = light ? 0xFFF5F5F8 : 0xFF232323;
+    }
+}
+
+// The round corners of a Mac app are see-through, not black.
+void MacGenieRoundCorners(HWND hWnd, DWORD* px, int w, int h) {
+    const int r = (int)(INT_PTR)GetPropW(hWnd, L"MacamMacRound");
+    if (r <= 0 || r * 2 > w || r * 2 > h) return;
+    for (int y = 0; y < r; y++) {
+        for (int x = 0; x < r; x++) {
+            // One pixel further in: the outermost one is mixed with the black already.
+            const float dx = r - x - 0.5f, dy = r - y - 0.5f;
+            const float a = std::clamp(r - 1 + 0.5f - sqrtf(dx * dx + dy * dy), 0.0f, 1.0f);
+            if (a >= 1) continue;
+            for (DWORD* p : {&px[y * w + x], &px[y * w + w - 1 - x], &px[(h - 1 - y) * w + x],
+                             &px[(h - 1 - y) * w + w - 1 - x]}) {
+                DWORD v = 0;
+                for (int c = 0; c < 32; c += 8) v |= (DWORD)((*p >> c & 255) * a) << c;
+                *p = v;
+            }
+        }
+    }
+}

@@ -15,7 +15,7 @@ class Disc { public string Id, Name, Artist, Pic; }
 
 static class Hits
 {
-    class Web : WebClient { protected override WebRequest GetWebRequest(Uri u) { var r = (HttpWebRequest)base.GetWebRequest(u); r.Timeout = r.ReadWriteTimeout = u.AbsolutePath.EndsWith(".jpg") ? 6000 : 15000; r.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate; r.UserAgent = "MacamMac-Music"; return r; } }
+    class Web : WebClient { public int Wait; protected override WebRequest GetWebRequest(Uri u) { var r = (HttpWebRequest)base.GetWebRequest(u); r.Timeout = r.ReadWriteTimeout = Wait > 0 ? Wait : u.AbsolutePath.EndsWith(".jpg") ? 6000 : 15000; r.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate; r.UserAgent = "MacamMac-Music"; return r; } }
     // The self-check stays off the internet, unless MACAM_LIVE is 1 (pages) or 2 (lists and playing).
     public static bool Off { get { return App.Testing && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MACAM_LIVE")); } }
     public static readonly string Land = RegionInfo.CurrentRegion.TwoLetterISORegionName.ToLowerInvariant();
@@ -26,14 +26,23 @@ static class Hits
         System.Threading.Tasks.Task.Run(() => { foreach (var f in new DirectoryInfo(dir).GetFiles()) if (f.LastWriteTime < DateTime.Now.AddDays(-21)) try { f.Delete(); } catch (IOException) { } });
     }
 
+    // The same picture is on several servers of Audius, and some of them are often down: the next one is asked soon, and a dead one last from then on.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> twins = new System.Collections.Concurrent.ConcurrentDictionary<string, string[]>(); static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> dead = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
+    static byte[] Load(string url)
+    {
+        int c = url.IndexOf("/content/"); string[] more; if (c < 0 || !twins.TryGetValue(url.Substring(c, url.LastIndexOf('/') - c), out more)) using (var w = new Web()) return w.DownloadData(url);
+        WebException bad = null; foreach (var h in new[] { url.Substring(0, c) }.Concat(more).Distinct().OrderBy(h => dead.ContainsKey(h) ? 1 : 0)) try { using (var w = new Web { Wait = 3000 }) return w.DownloadData(h + url.Substring(c)); } catch (WebException e) { bad = e; if (e.Response == null) dead[h] = true; } throw bad;
+    }
     static byte[] Raw(string url, double hours)
     {
         string f; using (var m = System.Security.Cryptography.MD5.Create()) f = Path.Combine(dir, BitConverter.ToString(m.ComputeHash(Encoding.UTF8.GetBytes(url))).Replace("-", ""));
-        bool old = File.Exists(f); if (old && File.GetLastWriteTime(f) > DateTime.Now.AddHours(-hours)) return File.ReadAllBytes(f); if (Off) throw new WebException("offline check");
-        byte[] b; try { using (var w = new Web()) b = w.DownloadData(url); } catch (WebException) { if (old) return File.ReadAllBytes(f); throw; }
-        // Written beside it first: two pages may ask for the same thing.
-        try { var t = f + "." + Guid.NewGuid().ToString("N"); File.WriteAllBytes(t, b); if (File.Exists(f)) File.Delete(f); File.Move(t, f); } catch (IOException) { } return b;
+        bool old = File.Exists(f); if (old && File.GetLastWriteTime(f) > DateTime.Now.AddHours(-hours)) return Get(f); if (Off) throw new WebException("offline check");
+        byte[] b; try { b = Load(url); } catch (WebException) { if (old) return Get(f); throw; }
+        Put(f, x => File.WriteAllBytes(x, b)); return b;
     }
+    // Written beside it first: two pages may ask for the same thing. The one that comes too late leaves it.
+    static byte[] Get(string f) { lock (dir) return File.ReadAllBytes(f); }
+    static void Put(string f, Action<string> write) { var t = f + "." + Guid.NewGuid().ToString("N"); try { write(t); lock (dir) if (File.Exists(f)) File.Replace(t, f, null); else File.Move(t, f); } catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; try { File.Delete(t); } catch (IOException) { } } }
     static string Text(string url, double hours) { return Encoding.UTF8.GetString(Raw(url, hours)); }
     static Dict Json(string t) { return (Dict)new JavaScriptSerializer { MaxJsonLength = 1 << 26 }.DeserializeObject(t.Trim()); }
 
@@ -54,10 +63,11 @@ static class Hits
         return Many(At(Json(json), "results")).Where(r => S(r, "wrapperType") == "track" && S(r, "previewUrl") != "").Select(r => new Song { File = S(r, "previewUrl"), Title = S(r, "trackName"), Artist = S(r, "artistName"), Album = S(r, "collectionName"), Secs = N(r, "trackTimeMillis") / 1000, Pic = S(r, "artworkUrl100"), AlbumId = S(r, "collectionId"), ArtistId = S(r, "artistId"), Page = S(r, "trackViewUrl"), Movie = S(r, "kind") == "music-video" }).ToList();
     }
     static List<Disc> FoundDiscs(string json) { return Many(At(Json(json), "results")).Where(r => S(r, "wrapperType") == "collection").Select(r => new Disc { Id = S(r, "collectionId"), Name = S(r, "collectionName"), Artist = S(r, "artistName"), Pic = S(r, "artworkUrl100") }).ToList(); }
+    static string Known(object t) { var p = S(t, "artwork", "480x480"); int c = p.IndexOf("/content/"); if (c > 0) twins[p.Substring(c, p.LastIndexOf('/') - c)] = Many(At(t, "artwork", "mirrors")).Select(m => Convert.ToString(m).TrimEnd('/')).Where(m => m.StartsWith("https://")).ToArray(); return p; }
     // Audius: only what may be played in full by everyone.
     public static List<Song> Shared(string json)
     {
-        return Many(At(Json(json), "data")).Where(t => !"True".Equals(S(t, "is_stream_gated")) && !"False".Equals(S(t, "is_streamable"))).Select(t => new Song { File = "https://api.audius.co/v1/tracks/" + S(t, "id") + "/stream?app_name=MacamMusic", Title = S(t, "title").Trim(), Artist = S(t, "user", "name").Trim(), Album = S(t, "genre"), Secs = N(t, "duration"), Pic = S(t, "artwork", "480x480"), Page = "https://audius.co" + S(t, "permalink"), Free = true }).ToList();
+        return Many(At(Json(json), "data")).Where(t => !"True".Equals(S(t, "is_stream_gated")) && !"False".Equals(S(t, "is_streamable"))).Select(t => new Song { File = "https://api.audius.co/v1/tracks/" + S(t, "id") + "/stream?app_name=MacamMusic", Title = S(t, "title").Trim(), Artist = S(t, "user", "name").Trim(), Album = S(t, "genre"), Secs = N(t, "duration"), Pic = Known(t), Page = "https://audius.co" + S(t, "permalink"), Free = true }).ToList();
     }
     public static List<Song> Stations(string json)
     {
@@ -70,20 +80,37 @@ static class Hits
     public static List<Song> Songs(string src)
     {
         int c = src.IndexOf(':'); string w = src.Substring(0, c), q = src.Substring(c + 1);
-        if (w == "top") return Feed(Text("https://itunes.apple.com/" + q + "/rss/topsongs/limit=100/json", 6));
+        if (w == "top") return Feed(Text(Chart(q, 100), 6));
         if (w == "genre") { var l = q == "14" ? Feed(Text("https://itunes.apple.com/" + Land + "/rss/topsongs/limit=100/genre=14/json", 6)) : new List<Song>(); return l.Count > 20 ? l : Feed(Text("https://itunes.apple.com/us/rss/topsongs/limit=100/genre=" + q + "/json", 6)); }
         if (w == "find") return Found(Text(Search(q, "&entity=song&limit=100"), 72)); if (w == "movie") return Found(Text(Search(q, "&entity=musicVideo&limit=50"), 72));
         if (w == "album") return Found(Text("https://itunes.apple.com/lookup?entity=song&limit=200&country=" + Land + "&id=" + q, 168)); if (w == "artist") return Found(Text("https://itunes.apple.com/lookup?entity=song&limit=100&country=" + Land + "&id=" + q, 72));
         // The best songs of several artists, one of each in turn.
         if (w == "mix") { var per = q.Split('|').AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(n => { try { return Found(Text(Search(n, "&entity=song&attribute=artistTerm&limit=12"), 168)); } catch (WebException) { return new List<Song>(); } }).ToList(); if (per.All(l => l.Count == 0)) throw new WebException("no answer"); return Enumerable.Range(0, 12).SelectMany(i => per.Where(l => l.Count > i).Select(l => l[i])).GroupBy(s => s.Title + s.Artist).Select(g => g.First()).ToList(); }
-        if (w == "free") return Shared(Text("https://api.audius.co/v1/tracks/trending?app_name=MacamMusic&limit=100&time=week" + (q == "" ? "" : "&genre=" + Esc(q)), 6)); if (w == "freefind") return Shared(Text("https://api.audius.co/v1/tracks/search?app_name=MacamMusic&query=" + Esc(q), 24));
+        if (w == "free") return Shared(Text(Trending(q, 100), 6)); if (w == "freefind") return Shared(Text("https://api.audius.co/v1/tracks/search?app_name=MacamMusic&query=" + Esc(q), 24));
         if (w == "radio") return Stations(Text("https://all.api.radio-browser.info/json/stations/search?hidebroken=true&order=clickcount&reverse=true&limit=40&" + q, 24)); throw new ArgumentException(src);
     }
     // Some songs of a list, for the picture on its card. The catalog answers about twenty searches a minute, fewer than
     // there are cards: lists that need a search have their covers in MusicArt.cs.
     public static List<Song> Faces(string src)
     {
-        string[] a; if (Art.Of.TryGetValue(src, out a)) return a.Select(p => new Song { File = "http", Pic = "https://is1-ssl.mzstatic.com/image/thumb/" + p + "/100x100bb.jpg" }).ToList(); try { return Songs(src); } catch (WebException) { return new List<Song>(); }
+        string[] a; if (Art.Of.TryGetValue(src, out a)) return a.Select(p => new Song { File = "http", Pic = "https://is1-ssl.mzstatic.com/image/thumb/" + p + "/100x100bb.jpg" }).ToList();
+        // A dozen is enough, and comes much sooner than the whole list.
+        try { return src.StartsWith("free:") ? Shared(Text(Trending(src.Substring(5), 12), 6)) : src.StartsWith("top:") ? Feed(Text(Chart(src.Substring(4), 12), 6)) : Songs(src); } catch (WebException) { return new List<Song>(); }
+    }
+    // Apple has no chart of songs for Korea: the K-Pop chart instead.
+    static string Chart(string cc, int n) { return "https://itunes.apple.com/" + (cc == "kr" ? "us" : cc) + "/rss/topsongs/limit=" + n + (cc == "kr" ? "/genre=51" : "") + "/json"; }
+    static string Trending(string genre, int n) { return "https://api.audius.co/v1/tracks/trending?app_name=MacamMusic&limit=" + n + "&time=week" + (genre == "" ? "" : "&genre=" + Esc(genre)); }
+    // The finished picture of a card stays on disk: it's there at once the next time, and a new one is made behind it when it's old.
+    static string Kept_(string src) { using (var m = System.Security.Cryptography.MD5.Create()) return Path.Combine(dir, "card-" + BitConverter.ToString(m.ComputeHash(Encoding.UTF8.GetBytes(src))).Replace("-", "")); }
+    public static bool Has(string src) { return File.Exists(Kept_(src)); }
+    public static bool Old(string src) { return File.GetLastWriteTime(Kept_(src)) < DateTime.Now.AddHours(-12); }
+    public static System.Windows.Media.Imaging.BitmapSource Kept(string src)
+    {
+        if (!Has(src)) return null; try { return Decode(Get(Kept_(src)), 440); } catch (Exception e) { if (e is IOException || e is NotSupportedException || e is FileFormatException) return null; throw; }
+    }
+    public static void Keep(string src, System.Windows.Media.Imaging.BitmapSource i)
+    {
+        var j = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 90 }; j.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(i)); Put(Kept_(src), x => { using (var o = File.Create(x)) j.Save(o); });
     }
     // What has no picture of its own gets one of its kind, in the color of the kind: words to look for, color, where the pictures are.
     static readonly string[][] looks = {
@@ -116,7 +143,10 @@ static class Hits
     {
         var b = Raw(Sized(pic, n), 24 * 20);
         // The tiny icon of a website is no cover.
-        if (!pic.Contains("mzstatic.com") && System.Windows.Media.Imaging.BitmapDecoder.Create(new MemoryStream(b), System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation, System.Windows.Media.Imaging.BitmapCacheOption.None).Frames.Max(f => f.PixelWidth) < 48) throw new NotSupportedException("small picture");
+        if (!pic.Contains("mzstatic.com") && System.Windows.Media.Imaging.BitmapDecoder.Create(new MemoryStream(b), System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation, System.Windows.Media.Imaging.BitmapCacheOption.None).Frames.Max(f => f.PixelWidth) < 48) throw new NotSupportedException("small picture"); return Decode(b, n);
+    }
+    static System.Windows.Media.Imaging.BitmapSource Decode(byte[] b, int n)
+    {
         var i = new System.Windows.Media.Imaging.BitmapImage(); i.BeginInit(); i.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; i.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile; /* Reading the profile waits for another thread of the pool: with a page full of covers they all wait for each other. */ i.DecodePixelWidth = n; i.StreamSource = new MemoryStream(b); i.EndInit(); i.Freeze(); return i;
     }
 
@@ -150,7 +180,7 @@ static class Hits
         C("USA", "us"), C("United Kingdom", "gb"), C("South Korea", "kr"), C("Japan", "jp"), C("Malaysia", "my"), C("Singapore", "sg"), C("Thailand", "th"), C("Philippines", "ph"), C("Vietnam", "vn"), C("India", "in"), C("Saudi Arabia", "sa"), C("Egypt", "eg"), C("T\u00FCrkiye", "tr"), C("France", "fr"), C("Germany", "de"), C("Italy", "it"), C("Spain", "es"), C("Netherlands", "nl"), C("Brazil", "br"), C("Mexico", "mx"), C("Nigeria", "ng"), C("South Africa", "za"), C("Australia", "au"), C("Canada", "ca"),
     };
     static string[] L(string g, string n, string about, string src) { return new[] { g, n, about, src }; }
-    static string[] C(string n, string cc) { return L("Around the world", "Top 100: " + n, "The most popular songs in " + n, "top:" + cc); }
+    static string[] C(string n, string cc) { return L("Around the world", "Top 100: " + n, cc == "kr" ? "The most popular K-Pop songs" : "The most popular songs in " + n, "top:" + cc); }
     // The tiles of Search: name, color, chart, and the matching kind of free songs ("-" when there is none).
     public static readonly string[][] Kinds = {
         K_("Hits", "E2B203", "top:us", ""), K_("Alternative", "C5BE03", "genre:20", "Alternative"), K_("Pop", "F65C8B", "genre:14", "Pop"), K_("Hip-Hop", "6A8CEB", "genre:18", "Hip-Hop/Rap"), K_("Indonesia", "E5203B", "top:id", "-"), K_("Country", "DC8717", "genre:6", "Country"), K_("Dance", "3FBF83", "genre:17", "House"), K_("Rock", "EE5B32", "genre:21", "Rock"), K_("Latin", "F3358F", "genre:12", "Latin"), K_("R&B", "9673DF", "genre:15", "R&B/Soul"),
