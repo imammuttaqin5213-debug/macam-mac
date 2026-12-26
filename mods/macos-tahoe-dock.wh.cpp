@@ -446,6 +446,110 @@ using std::min;
 }  // namespace Gdiplus
 #include <gdiplus.h>
 
+// Windows' own tick counter moves in steps of 16 ms, which makes even an animation
+// drawn at the full rate jerk. This one counts the same time to the millisecond.
+static ULONGLONG FineTick() {
+    using Fn = void(WINAPI*)(PULONGLONG);
+    static const Fn fn = (Fn)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "QueryInterruptTimePrecise");
+    ULONGLONG t = 0;
+    if (!fn) {
+        return GetTickCount64();
+    }
+    fn(&t);
+    return t / 10000;
+}
+#define GetTickCount64 FineTick
+
+// Animations step with the screen: one WM_TIMER for every picture it shows.
+// SetTimer(15) comes 40 to 56 times a second, unevenly. Sleeps when nothing moves.
+struct FrameClock {
+    struct Item {
+        HWND hwnd;
+        UINT_PTR id;
+        ULONGLONG sent;  // Not seen yet, 0: ready for the next one.
+    };
+    std::mutex lock;
+    std::condition_variable wake;
+    std::vector<Item> items;
+    std::thread thread;
+    bool stop = false;
+};
+FrameClock* g_frames = new FrameClock;
+
+void FrameLoop() {
+    static const auto flush = (HRESULT(WINAPI*)())GetProcAddress(
+        LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "DwmFlush");
+    std::unique_lock<std::mutex> lock(g_frames->lock);
+    while (!g_frames->stop) {
+        if (g_frames->items.empty()) {
+            g_frames->wake.wait(lock);
+            continue;
+        }
+        lock.unlock();
+        const ULONGLONG t = FineTick();
+        if (!flush || FAILED(flush()) || FineTick() - t < 2) {
+            Sleep(8);  // The screen is off.
+        }
+        lock.lock();
+        const ULONGLONG now = FineTick();
+        std::erase_if(g_frames->items, [&](FrameClock::Item& i) {
+            if (i.sent && now - i.sent < 250) {
+                return false;  // Still drawing the one before.
+            }
+            i.sent = now;
+            return !PostMessageW(i.hwnd, WM_TIMER, i.id, 0) && !IsWindow(i.hwnd);
+        });
+    }
+}
+
+void FrameStop(HWND hwnd, UINT_PTR id) {
+    KillTimer(hwnd, id);
+    std::lock_guard<std::mutex> lock(g_frames->lock);
+    std::erase_if(g_frames->items, [&](auto& i) { return i.hwnd == hwnd && i.id == id; });
+}
+
+void FrameStart(HWND hwnd, UINT_PTR id) {
+    KillTimer(hwnd, id);
+    std::lock_guard<std::mutex> lock(g_frames->lock);
+    for (auto& i : g_frames->items) {
+        if (i.hwnd == hwnd && i.id == id) {
+            return;
+        }
+    }
+    if (!hwnd || g_frames->stop) {
+        return;
+    }
+    g_frames->items.push_back({hwnd, id, 0});
+    if (!g_frames->thread.joinable()) {
+        g_frames->thread = std::thread(FrameLoop);
+    }
+    g_frames->wake.notify_one();
+}
+
+// The window got its step: it may have the next one.
+void FrameSeen(HWND hwnd, UINT_PTR id) {
+    std::lock_guard<std::mutex> lock(g_frames->lock);
+    for (auto& i : g_frames->items) {
+        if (i.hwnd == hwnd && i.id == id) {
+            i.sent = 0;
+        }
+    }
+}
+
+void StopFrames() {
+    {
+        std::lock_guard<std::mutex> lock(g_frames->lock);
+        g_frames->stop = true;
+        g_frames->items.clear();
+    }
+    g_frames->wake.notify_one();
+    if (g_frames->thread.joinable()) {
+        g_frames->thread.join();
+    }
+    delete g_frames;
+    g_frames = nullptr;
+}
+
 using namespace winrt::Windows::UI::Xaml;
 namespace wf = winrt::Windows::Foundation;
 namespace wu = winrt::Windows::UI;
@@ -9115,7 +9219,7 @@ void JellyTargets(WidgetsState* ws, int wi, int pressed) {
     if (moving && !ws->jellyTimer[wi]) {
         ws->jellyTimer[wi] = true;
         ws->jellyTick[wi] = GetTickCount64();
-        SetTimer(WidgetHwnd(ws, wi), kJellyTimerId, 15, nullptr);
+        FrameStart(WidgetHwnd(ws, wi), kJellyTimerId);
     }
 }
 
@@ -9155,7 +9259,7 @@ void JellyStep(WidgetsState* ws, int wi) {
         }
     }
     if (!IsWindowVisible(hwnd) || (IsDesktopWidget(wi) && !WidgetsOn()) || (wi == 1 && g_ccOpen) || (wi == 3 && g_notchCovers)) {
-        KillTimer(hwnd, kJellyTimerId);  // Hidden meanwhile: don't bring it back.
+        FrameStop(hwnd, kJellyTimerId);  // Hidden meanwhile: don't bring it back.
         ws->jellyTimer[wi] = false;
         return;
     }
@@ -9165,7 +9269,7 @@ void JellyStep(WidgetsState* ws, int wi) {
         ShowWidgetImage(hwnd, frame, ws->basePos[wi], true);
     }
     if (!moving) {
-        KillTimer(hwnd, kJellyTimerId);
+        FrameStop(hwnd, kJellyTimerId);
         ws->jellyTimer[wi] = false;
     }
 }
@@ -11514,11 +11618,12 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_TIMER:
             if (hwnd == g_spot.hwnd && wp == 2) {
+                FrameSeen(hwnd, wp);
                 // Siri running a command: animate, then do it.
                 const ULONGLONG ms = GetTickCount64() - g_spot.siriRun;
                 const bool info = g_spot.siri.kind == kSiriInfo;
                 if (ms >= (info ? 2600u : 560u)) {
-                    KillTimer(hwnd, 2);
+                    FrameStop(hwnd, 2);
                     SiriCmd c = g_spot.siri;
                     CloseSpotlight();
                     SiriRun(c);
@@ -11629,7 +11734,7 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (g_spot.siri.kind) {
                         if (!g_spot.siriRun) {
                             g_spot.siriRun = GetTickCount64();
-                            SetTimer(hwnd, 2, 16, nullptr);
+                            FrameStart(hwnd, 2);
                             SpotRender();
                         }
                     } else if (g_spot.voice == 5) {
@@ -12518,7 +12623,7 @@ void LpTurn(int d) {
         g_over.drag += (p - g_over.page) * -Wd;
         g_over.page = p;
         g_over.hover = -1;
-        SetTimer(g_over.hwnd, kLpSwipeTimer, 15, nullptr);
+        FrameStart(g_over.hwnd, kLpSwipeTimer);
         InvalidateRect(g_over.hwnd, nullptr, FALSE);
     }
 }
@@ -12552,7 +12657,7 @@ void LpSwipeDip(float step) {
         LpTurn(g_over.drag > 0 ? 1 : -1);
         return;
     }
-    SetTimer(g_over.hwnd, kLpSwipeTimer, 15, nullptr);
+    FrameStart(g_over.hwnd, kLpSwipeTimer);
     InvalidateRect(g_over.hwnd, nullptr, FALSE);
 }
 
@@ -12581,7 +12686,7 @@ void LpRawFingers(int n, float x, float range) {
         g_over.rawActive = false;
         g_over.swiping = false;
         g_over.lastSwipe = 0;
-        SetTimer(g_over.hwnd, kLpSwipeTimer, 15, nullptr);
+        FrameStart(g_over.hwnd, kLpSwipeTimer);
     }
 }
 
@@ -12808,7 +12913,7 @@ void LpSwipeTick() {
         }
     }
     if (g_over.drag == 0 && !g_over.swiping) {
-        KillTimer(g_over.hwnd, kLpSwipeTimer);
+        FrameStop(g_over.hwnd, kLpSwipeTimer);
     }
     InvalidateRect(g_over.hwnd, nullptr, FALSE);
 }
@@ -12909,6 +13014,7 @@ LRESULT CALLBACK OverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (wp == kLpSwipeTimer && hwnd == g_over.hwnd) {
+                FrameSeen(hwnd, wp);
                 LpSwipeTick();
             }
             return 0;
@@ -13784,7 +13890,7 @@ void FaceNotchPaint(HWND h) {
 void FaceNotchEnd() {
     if (g_lock.notch && !g_lock.notchEnd) {
         g_lock.notchEnd = GetTickCount64();
-        SetTimer(g_lock.notch, 1, 15, nullptr);
+        FrameStart(g_lock.notch, 1);
     }
 }
 
@@ -13843,7 +13949,7 @@ void LockFaceIdStart() {
     SetTimer(g_lock.hwnd, kLockFaceTimer, 60, nullptr);
     if (g_lock.notch && !g_lock.notchEnd && g_lock.notchS == g_lock.s && g_lock.notchRing == ring &&
         g_lock.notchMon == MonitorFromWindow(g_lock.hwnd, MONITOR_DEFAULTTOPRIMARY)) {
-        SetTimer(g_lock.notch, 1, 15, nullptr);
+        FrameStart(g_lock.notch, 1);
         return;
     }
     if (g_lock.notch) {
@@ -13862,7 +13968,7 @@ void LockFaceIdStart() {
     if (g_lock.notch) {
         FaceNotchPaint(g_lock.notch);
         ShowWindow(g_lock.notch, SW_SHOWNOACTIVATE);
-        SetTimer(g_lock.notch, 1, 15, nullptr);
+        FrameStart(g_lock.notch, 1);
     }
 }
 
@@ -13871,6 +13977,7 @@ LRESULT CALLBACK FaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;  // The password field keeps the keyboard.
         case WM_TIMER: {
+            FrameSeen(hwnd, wp);
             const ULONGLONG now = GetTickCount64();
             if (g_lock.notchEnd && now - g_lock.notchEnd > kFaceShrink) {
                 DestroyWindow(hwnd);
@@ -13885,6 +13992,7 @@ LRESULT CALLBACK FaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             FaceNotchPaint(hwnd);
             if (g_lock.face != 3 && !g_lock.notchEnd && !(g_lock.notchRing && g_lock.face == 1) &&
                 now - std::max(g_lock.notchAt, g_lock.faceAt) > 700) {
+                FrameStop(hwnd, 1);
                 SetTimer(hwnd, 1, 250, nullptr);  // Nothing moves.
             }
             return 0;
@@ -14183,7 +14291,7 @@ void LockSubmit() {
         g_lock.fails = 0;
         g_lock.waitUntil = now + 30000;
     }
-    SetTimer(g_lock.hwnd, kLockAnimTimer, 16, nullptr);
+    FrameStart(g_lock.hwnd, kLockAnimTimer);
     InvalidateRect(g_lock.hwnd, nullptr, FALSE);
 }
 
@@ -14392,15 +14500,16 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (g_lock.face == 0) {
                     FaceNotchEnd();
                 } else if (g_lock.notch) {
-                    SetTimer(g_lock.notch, 1, 15, nullptr);
+                    FrameStart(g_lock.notch, 1);
                 }
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
             if (wp == kLockAnimTimer) {
+                FrameSeen(hwnd, wp);
                 const ULONGLONG now = GetTickCount64();
                 if (now - g_lock.shakeAt > 600 && now >= g_lock.waitUntil) {
-                    KillTimer(hwnd, kLockAnimTimer);
+                    FrameStop(hwnd, kLockAnimTimer);
                 }
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
@@ -14824,6 +14933,7 @@ void LockShow(HWND target, std::wstring const& key, std::wstring const& exe, DWO
         LockCapture(true);  // The backdrop follows; reading the wallpaper takes a moment.
     }
     if (GetTickCount64() < g_lock.waitUntil) {
+        FrameStop(g_lock.hwnd, kLockAnimTimer);
         SetTimer(g_lock.hwnd, kLockAnimTimer, 250, nullptr);
     }
     LockFaceIdStart();
@@ -17640,7 +17750,7 @@ void PopSwitch(int kind) {
     g_pop.ask = -1;
     PopForgetPassword();
     KillTimer(g_pop.hwnd, 2);
-    KillTimer(g_pop.hwnd, 3);
+    FrameStop(g_pop.hwnd, 3);
     g_pop.slide = 1;
     SetCcOpen(kind == kPopCc);
     if (kind == kPopCc) {
@@ -17649,7 +17759,7 @@ void PopSwitch(int kind) {
     }
     if (kind == kPopNotif) {
         g_pop.slide = 0;
-        SetTimer(g_pop.hwnd, 3, 15, nullptr);
+        FrameStart(g_pop.hwnd, 3);
         NcMediaWork(g_pop.hwnd, 0);
         SetTimer(g_pop.hwnd, 2, 2000, nullptr);
     }
@@ -17859,10 +17969,11 @@ LRESULT CALLBACK PopWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 PopRender();
             } else if (wp == 3) {
+                FrameSeen(hwnd, wp);
                 g_pop.slide += 0.08f;
                 if (g_pop.slide >= 1) {
                     g_pop.slide = 1;
-                    KillTimer(hwnd, 3);
+                    FrameStop(hwnd, 3);
                 }
                 PopRender();
             }
@@ -21768,6 +21879,7 @@ LRESULT CALLBACK WidgetWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_TIMER:
             if (ws && wi >= 0 && wp == kJellyTimerId) {
+                FrameSeen(hwnd, wp);
                 JellyStep(ws, wi);
                 return 0;
             }
@@ -23713,7 +23825,7 @@ void NotchAnimate() {
         g_notch.animating = true;
         g_notch.idleOpen = false;
         g_notch.tick = GetTickCount64();
-        SetTimer(g_notch.hwnd, kNotchAnimTimer, 15, nullptr);
+        FrameStart(g_notch.hwnd, kNotchAnimTimer);
     }
 }
 
@@ -24405,6 +24517,7 @@ LRESULT CALLBACK NotchWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_TIMER:
             if (wp == kNotchAnimTimer) {
+                FrameSeen(hwnd, wp);
                 ULONGLONG now = GetTickCount64();
                 // Close once the pointer has been away a moment.
                 if (g_notch.open && !NotchPointerInside() && !g_notch.dragOver &&
@@ -24471,13 +24584,14 @@ LRESULT CALLBACK NotchWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     g_notch.raised = false;
                     g_notch.page = 0;
                     g_notch.pageT = 0;
-                    KillTimer(hwnd, kNotchAnimTimer);
+                    FrameStop(hwnd, kNotchAnimTimer);
                     g_notch.animating = false;
                     g_notch.idleOpen = false;
                     NotchZOrder();
                 } else if (settled && !g_notch.idleOpen) {
                     // Open and still: only watch for the pointer leaving.
                     g_notch.idleOpen = true;
+                    FrameStop(hwnd, kNotchAnimTimer);
                     SetTimer(hwnd, kNotchAnimTimer, 80, nullptr);
                 }
             } else if (wp == kNotchMediaTimer) {
@@ -26132,6 +26246,7 @@ LRESULT CALLBACK BootWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_TIMER: {
+            FrameSeen(hwnd, wp);
             ULONGLONG now = GetTickCount64();
             if (!g_boot.seen) {
                 // Hold the start until the sign-in screen is gone, so the
@@ -26215,7 +26330,7 @@ void BootThreadProc() {
         SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         UpdateWindow(hwnd);
-        SetTimer(hwnd, 1, 16, nullptr);
+        FrameStart(hwnd, 1);
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
             DispatchMessageW(&msg);
@@ -27475,6 +27590,7 @@ void Wh_ModUninit() {
         CloseHandle(g_themeTold);
         g_themeTold = nullptr;
     }
+    StopFrames();
     UnregisterClassW(kLabelClass, g_hInst);
     if (g_gdipToken) {
         Gdiplus::GdiplusShutdown(g_gdipToken);

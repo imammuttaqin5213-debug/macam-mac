@@ -47,6 +47,27 @@ def genie(s):
              "                    !g_unloading.load(std::memory_order_relaxed); ++i) {\n        Sleep(25);\n    }\n"
              "    if (GetPropW(hWnd, L\"MacamMacReady\")) Sleep(20);\n\n"
              "    // Rising genie; reveals the real window at teardown the same way it was hidden.\n", "wait for a Mac app's page")
+    # Dialog-like windows (System Information, Character Map) and old apps have default
+    # procedures of their own, which the catalog mod doesn't see.
+    more = "".join(
+        f"static LRESULT(WINAPI* {n}_Original)(HWND, UINT, WPARAM, LPARAM);\n"
+        f"LRESULT WINAPI {n}_Hook(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam) {{\n"
+        "    const UINT cmd = Msg == WM_SYSCOMMAND ? wParam & 0xFFF0 : 0;\n"
+        "    if (cmd == SC_MINIMIZE || cmd == SC_MAXIMIZE || cmd == SC_RESTORE)\n"
+        "        return DefWindowProcW_Hook(hWnd, Msg, wParam, lParam);\n"
+        f"    return {n}_Original(hWnd, Msg, wParam, lParam);\n}}\n\n" for n in ("DefDlgProcW", "DefDlgProcA", "DefWindowProcA"))
+    s = edit(s, "BOOL Wh_ModInit() {\n", "// Local change: the same for dialogs and old apps.\n" + more + "BOOL Wh_ModInit() {\n", "more default procedures")
+    s = edit(s, "    Wh_SetFunctionHook((void*)DestroyWindow,",
+             "".join(f"    Wh_SetFunctionHook((void*){n}, (void*){n}_Hook, (void**)&{n}_Original);\n" for n in ("DefDlgProcW", "DefDlgProcA", "DefWindowProcA"))
+             + "    Wh_SetFunctionHook((void*)DestroyWindow,", "hooks for them")
+    # Chrome hides its window and only destroys it later: that is its close.
+    s = edit(s, "        !g_hideAsClose.load(std::memory_order_relaxed)) {\n        return false;\n    }\n    if (!IsWindow(hWnd) || !IsWindowVisible(hWnd)",
+             "        (!g_hideAsClose.load(std::memory_order_relaxed) &&\n"
+             "         (!MacPaintsItself(hWnd) || (GetAsyncKeyState(VK_LBUTTON) & 0x8000)))) {   // A tab being dragged.\n"
+             "        return false;\n    }\n    if (!IsWindow(hWnd) || !IsWindowVisible(hWnd)", "Chrome's close")
+    s = edit(s, "    MacGenieWaitCloseAnim(hWnd, 3500);\n    return true;\n",
+             "    // Its other windows go on meanwhile.\n"
+             "    if (!MacPaintsItself(hWnd) || !MacGenieHasOtherAppWindow(hWnd)) MacGenieWaitCloseAnim(hWnd, 3500);\n    return true;\n", "no waiting for the last window")
     zoom = (HERE / "genie-zoom.inc").read_text(encoding="utf-8")
     s = edit(s, "BOOL WINAPI ShowWindow_Hook(HWND hWnd, int nCmdShow) {\n",
              zoom + "BOOL WINAPI ShowWindow_Hook(HWND hWnd, int nCmdShow) {\n", "zoom code")
@@ -60,8 +81,39 @@ def genie(s):
              "        MacZoomCmd(hWnd, (wParam & 0xFFF0) == SC_MAXIMIZE, (wParam & 0xFFF0) == SC_RESTORE)) {\n"
              "        return MacZoom(hWnd, [&] { return DefWindowProcW_Original(hWnd, Msg, wParam, lParam); });\n    }\n"
              "    if (Msg == WM_SHOWWINDOW && wParam && !IsIconic(hWnd)) {\n", "zoom on the green button")
+    s = edit(s, "#include <algorithm>\n", "#include <algorithm>\n#include <memory>\n", "memory")
+    smooth = (HERE / "genie-smooth.inc").read_text(encoding="utf-8")
+    spot = re.search(r"\n(?:(?://[^\n]*)?\n)*DWORD WINAPI MacGenieAnimThread\(LPVOID", s)
+    if not spot:
+        sys.exit("tambalan: MacGenieAnimThread is not in this version")
+    s = s[:spot.start() + 1] + "static bool MacGenieIsCloaked(HWND hWnd);\n\n" + smooth + s[spot.start():]
+    head, rest = s.split("DWORD WINAPI MacGenieAnimThread(LPVOID", 1)
+    body, tail = rest.split("DWORD WINAPI MacGenieAnimThreadClassic(LPVOID", 1)
+    body = edit(body, "    if (g_d2dFactory && gdiOk) {\n",
+                "    // Local change: drawn row by row, at the full rate of the screen.\n"
+                "    const bool smooth = gdiOk && MacSmoothGenie(data, wGeom, iGeom, {vLeft, vTop}, {vWidth, vHeight},\n"
+                "                                                hGhost, hScreenDC, hMemDC, (DWORD*)pTargetBits);\n"
+                "    if (!smooth && g_d2dFactory && gdiOk) {\n", "the smooth genie")
+    body = edit(body, "    DeleteObject(data->hBitmap);   // frees data->pBits (DIB section)\n",
+                "    std::vector<DWORD> seen;   // What the picture showed, until the real window shows it too.\n"
+                "    if (smooth && data->isRising && MacPaintsItself(data->hRealWnd)) {\n"
+                "        seen.assign((DWORD*)data->pBits, (DWORD*)data->pBits + (size_t)data->width * data->height);\n    }\n"
+                "    DeleteObject(data->hBitmap);   // frees data->pBits (DIB section)\n", "keep the picture")
+    body = edit(body, "    if (!d2dOk) MacGenieSkipRender(data);\n", "    if (!smooth && !d2dOk) MacGenieSkipRender(data);\n", "no skip after the smooth genie")
+    body = edit(body, "    if (hGhost) DestroyWindow(hGhost);\n",
+                "    if (smooth && data->isRising) {\n"
+                "        if (seen.size()) MacPainted(data->hRealWnd, data->targetRect, seen.data());\n"
+                "        MacFadeOut(hGhost);\n    }\n    if (hGhost) DestroyWindow(hGhost);\n", "soft end")
+    s = head + "DWORD WINAPI MacGenieAnimThread(LPVOID" + body + "DWORD WINAPI MacGenieAnimThreadClassic(LPVOID" + tail
+    s = edit(s, "        if (!CaptureNow()) {\n",
+             "        // Local change: the colors of the screen, so nothing changes color when it starts.\n"
+             "        if (MacSeen(hWnd, rect, (DWORD*)data->pBits, w, h, CaptureNow)) {\n"
+             "            MacGenieRoundCorners(hWnd, (DWORD*)data->pBits, w, h);\n"
+             "        } else if (!CaptureNow()) {\n", "the colors of the screen")
     return edit(s, "        CopySnapshot(pTempBits);\n",
-                "        CopySnapshot(pTempBits);\n        if (!screenGrab) MacGenieFillGlass(hWnd, (DWORD*)data->pBits, (size_t)w * h);\n"
+                "        CopySnapshot(pTempBits);\n        if (!screenGrab) {\n            // A window that never painted yet shows its empty page.\n"
+                "            if (rising || !MacPaintsItself(hWnd)) MacGenieFillGlass(hWnd, (DWORD*)data->pBits, (size_t)w * h);\n"
+                "            MacGlassOver(hWnd, rect, (DWORD*)data->pBits, w, h);\n        }\n"
                 "        MacGenieRoundCorners(hWnd, (DWORD*)data->pBits, w, h);\n        MacGenieDrawLights(hWnd, rect, data->pBits, w, h);\n",
                 "the buttons in the window's picture")
 

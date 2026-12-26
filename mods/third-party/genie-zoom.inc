@@ -1,7 +1,18 @@
 // Local change: maximize and restore zoom smoothly from the old place to the new
 // one, like macOS. Windows skips its own animation for see-through windows, so the
 // window is hidden (cloaked), its picture grows on a ghost, then it shows again.
-struct MacZoomData { HWND hWnd; RECT from; };
+struct MacZoomData {
+    HWND hWnd = nullptr;
+    RECT from{};
+    std::vector<DWORD> old;
+    HANDLE up = CreateEventW(nullptr, TRUE, FALSE, nullptr);     // The picture covers the window.
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);   // The window has its new size.
+    ~MacZoomData() {
+        if (up) CloseHandle(up);
+        if (done) CloseHandle(done);
+    }
+};
+using MacZoomShared = std::shared_ptr<MacZoomData>;
 
 static bool MacZoomCmd(HWND hWnd, bool toMax, bool toNormal) {
     BOOL anim = TRUE;
@@ -19,95 +30,133 @@ static void MacZoomEnd(HWND hWnd) {
 }
 
 static DWORD WINAPI MacZoomThread(LPVOID param) {
-    MacZoomData d = *(MacZoomData*)param;
-    delete (MacZoomData*)param;
-    HWND h = d.hWnd;
+    const MacZoomShared d = *(MacZoomShared*)param;
+    delete (MacZoomShared*)param;
+    HWND h = d->hWnd;
+    const RECT from = d->from;
+    const int fw = from.right - from.left, fh = from.bottom - from.top;
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    Sleep(40);   // Let the window paint at its new size.
+    HDC screen = GetDC(nullptr);
+    HDC frameDC = CreateCompatibleDC(screen);
+    HGDIOBJ was = nullptr;
+    HBITMAP frame = nullptr;
+    DWORD* bits = nullptr;
+    int fullW = 0;
+    auto canvas = [&](int w, int ht) {
+        BITMAPINFO bi{};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -ht, 1, 32};
+        HBITMAP next = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, (void**)&bits, nullptr, 0);
+        if (!next) return false;
+        HGDIOBJ prev = SelectObject(frameDC, next);
+        if (frame) DeleteObject(frame);
+        else was = prev;
+        frame = next;
+        fullW = w;
+        return true;
+    };
+    HWND ghost = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+        L"Static", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, nullptr, nullptr);
+    auto show = [&](RECT r) {
+        POINT pos{r.left, r.top}, src{0, 0};
+        SIZE sz{r.right - r.left, r.bottom - r.top};
+        BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        UpdateLayeredWindow(ghost, screen, &pos, &sz, frameDC, &src, 0, &bf, ULW_ALPHA);
+    };
+    // Its picture lies over the window before that is hidden, so it is never gone.
+    const bool covered = ghost && !d->old.empty() && canvas(fw, fh);
+    if (covered) {
+        memcpy(bits, d->old.data(), d->old.size() * 4);
+        show(from);
+        ShowWindow_Original(ghost, SW_SHOWNOACTIVATE);
+        DwmFlush();
+    }
+    SetEvent(d->up);
+    WaitForSingleObject(d->done, 3000);
+    const bool own = MacPaintsItself(h) && covered;   // Its new page isn't drawn yet: the old one stretches.
+    if (!own) Sleep(25);   // Let the window paint at its new size.
     RECT wr{}, to{};
-    if (IsWindow(h) && !IsIconic(h) && GetWindowRect(h, &wr) &&
+    if (ghost && IsWindow(h) && !IsIconic(h) && GetWindowRect(h, &wr) &&
         SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &to, sizeof(to)))) {
         MONITORINFO mi{sizeof(mi)};
         if (IsZoomed(h) && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
             IntersectRect(&to, &to, &mi.rcWork);
         }
-        const int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
         const int tw = to.right - to.left, th = to.bottom - to.top;
-        const int fw = d.from.right - d.from.left, fh = d.from.bottom - d.from.top;
-        if (ww > 0 && wh > 0 && tw > 0 && th > 0 && fw > 0 && fh > 0) {
-            HDC screen = GetDC(nullptr);
-            BITMAPINFO bi{};
-            bi.bmiHeader = {sizeof(BITMAPINFOHEADER), ww, -wh, 1, 32};
-            void *bits = nullptr, *seen = nullptr;
-            HBITMAP snap = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &seen, nullptr, 0);
-            bi.bmiHeader.biWidth = std::max(tw, fw);
-            bi.bmiHeader.biHeight = -std::max(th, fh);
-            HBITMAP frame = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-            HDC snapDC = CreateCompatibleDC(screen), frameDC = CreateCompatibleDC(screen);
-            HWND ghost = snap && frame ? CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                L"Static", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, nullptr, nullptr) : nullptr;
-            if (ghost) {
-                HGDIOBJ o1 = SelectObject(snapDC, snap), o2 = SelectObject(frameDC, frame);
-                PrintWindow(h, snapDC, PW_RENDERFULLCONTENT);
-                GdiFlush();
-                MacGenieFillGlass(h, (DWORD*)seen, (size_t)ww * wh);
-                SetStretchBltMode(frameDC, COLORONCOLOR);
-                LARGE_INTEGER f, t0, t;
-                QueryPerformanceFrequency(&f);
-                QueryPerformanceCounter(&t0);
-                for (bool first = true, last = false; !last; first = false) {
-                    QueryPerformanceCounter(&t);
-                    double k = (double)(t.QuadPart - t0.QuadPart) / f.QuadPart / 0.24;
-                    if (k >= 1) { k = 1; last = true; }
-                    const double e = 1 - (1 - k) * (1 - k) * (1 - k);   // Ease out.
-                    auto mix = [&](LONG a, LONG b) { return (LONG)(a + (b - a) * e + 0.5); };
-                    RECT r{mix(d.from.left, to.left), mix(d.from.top, to.top),
-                           mix(d.from.right, to.right), mix(d.from.bottom, to.bottom)};
-                    SIZE sz{std::max(1L, r.right - r.left), std::max(1L, r.bottom - r.top)};
-                    StretchBlt(frameDC, 0, 0, sz.cx, sz.cy, snapDC, to.left - wr.left, to.top - wr.top,
-                               tw, th, SRCCOPY);
-                    POINT pos{r.left, r.top}, src{0, 0};
-                    UpdateLayeredWindow(ghost, screen, &pos, &sz, frameDC, &src, 0, nullptr, ULW_OPAQUE);
-                    if (first) ShowWindow_Original(ghost, SW_SHOWNOACTIVATE);
-                    if (!last) Sleep(7);
+        std::vector<DWORD> now((size_t)std::max(0, tw) * std::max(0, th));
+        if (tw > 7 && th > 7 && fw > 0 && fh > 0 && (own || MacPrint(h, to, now.data())) &&
+            canvas(std::max(tw, fw), std::max(th, fh))) {
+            if (!own) MacGenieRoundCorners(h, now.data(), tw, th);
+            std::vector<MacPic> pics, olds;
+            if (!own) pics = MacHalves(now.data(), tw, th);
+            if (covered) olds = MacHalves(d->old.data(), fw, fh);
+            std::vector<DWORD> line(fullW);
+            const double start = MacNow();
+            for (bool first = true, last = false; !last; first = false) {
+                const double k = first ? 0 : std::min((MacNow() - start) / 240, 1.0);
+                last = k >= 1;
+                const double e = 1 - (1 - k) * (1 - k) * (1 - k);   // Ease out.
+                auto mix = [&](LONG a, LONG b) { return (LONG)floor(a + (b - a) * e + 0.5); };
+                const RECT r{mix(from.left, to.left), mix(from.top, to.top), mix(from.right, to.right), mix(from.bottom, to.bottom)};
+                const int sw = std::max(1L, r.right - r.left), sh = std::max(1L, r.bottom - r.top);
+                const int part = own ? 0 : !covered ? 256 : (int)(std::min(1.0, k * 2) * 256);   // From the old page to the new one.
+                for (int y = 0; y < sh; y++) {
+                    DWORD* row = bits + (size_t)y * fullW;
+                    const float v = (y + 0.5f) / sh;
+                    if (part > 0) MacRow(row, sw, 0, (float)sw, pics, v, (float)th / sh, 1);
+                    if (part >= 256) continue;
+                    DWORD* old = part > 0 ? line.data() : row;
+                    MacRow(old, sw, 0, (float)sw, olds, v, (float)fh / sh, 1);
+                    if (part > 0) for (int x = 0; x < sw; x++) row[x] = MacFade(row[x], part) + MacFade(old[x], 256 - part);
                 }
-                MacZoomEnd(h);
-                Sleep(30);   // The window is back on screen before the ghost goes.
-                SelectObject(snapDC, o1);
-                SelectObject(frameDC, o2);
-                DestroyWindow_Original(ghost);
+                show({r.left, r.top, r.left + sw, r.top + sh});
+                if (first && !covered) ShowWindow_Original(ghost, SW_SHOWNOACTIVATE);
+                DwmFlush();
             }
-            DeleteDC(snapDC);
-            DeleteDC(frameDC);
-            if (snap) DeleteObject(snap);
-            if (frame) DeleteObject(frame);
-            ReleaseDC(nullptr, screen);
+            MacZoomEnd(h);
+            MacDrawn(h, to);
+            DwmFlush();
+            MacFadeOut(ghost);
         }
     }
     MacZoomEnd(h);
+    if (ghost) DestroyWindow_Original(ghost);
+    if (was) SelectObject(frameDC, was);
+    if (frame) DeleteObject(frame);
+    DeleteDC(frameDC);
+    ReleaseDC(nullptr, screen);
     return 0;
 }
 
 // Runs act (the real maximize or restore) with the window hidden, then zooms.
 template <class F>
 static auto MacZoom(HWND hWnd, F act) -> decltype(act()) {
-    MacZoomData* d = new MacZoomData{hWnd, {}};
+    const MacZoomShared d = std::make_shared<MacZoomData>();
+    d->hWnd = hWnd;
     DPI_AWARENESS_CONTEXT old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const bool known = SUCCEEDED(DwmGetWindowAttribute(hWnd, DWMWA_EXTENDED_FRAME_BOUNDS, &d->from, sizeof(d->from)));
-    if (old) SetThreadDpiAwarenessContext(old);
-    if (!known) {
-        delete d;
-        return act();
+    const int w = d->from.right - d->from.left, h = d->from.bottom - d->from.top;
+    if (known && w > 7 && h > 7) {
+        d->old.resize((size_t)w * h);
+        auto print = [&] { return MacPrint(hWnd, d->from, d->old.data()); };
+        if (MacSeen(hWnd, d->from, d->old.data(), w, h, print)) MacGenieRoundCorners(hWnd, d->old.data(), w, h);
+        else d->old.clear();
     }
+    if (old) SetThreadDpiAwarenessContext(old);
+    if (!known) return act();
     SetPropW(hWnd, L"MacZoomBusy", (HANDLE)1);
     MacGenieSetDwmTransitions(hWnd, FALSE);
-    MacGenieSetCloak(hWnd, TRUE);
-    auto res = act();
-    if (!MacGenieSpawnWorker(MacZoomThread, d)) {
-        delete d;
-        MacZoomEnd(hWnd);
+    MacZoomShared* mine = new MacZoomShared(d);
+    const bool runs = MacGenieSpawnWorker(MacZoomThread, mine);
+    if (runs) {
+        WaitForSingleObject(d->up, 300);
+        MacGenieSetCloak(hWnd, TRUE);
+    } else {
+        delete mine;
     }
+    auto res = act();
+    SetEvent(d->done);
+    if (!runs) MacZoomEnd(hWnd);
     return res;
 }
 

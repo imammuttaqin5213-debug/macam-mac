@@ -55,6 +55,14 @@ void MacGenieDrawLights(HWND hWnd, const RECT& rect, void* bits, int w, int h) {
     SetThreadDpiAwarenessContext(old);
 }
 
+// Chrome, Edge, Discord, Firefox and the like draw their whole page themselves: black is
+// black there, and a new page only comes a moment after the window shows again.
+bool MacPaintsItself(HWND hWnd) {
+    WCHAR cls[32] = L"";
+    GetClassNameW(hWnd, cls, 32);
+    return !wcsncmp(cls, L"Chrome_WidgetWin_", 17) || !wcscmp(cls, L"MozillaWindowClass");
+}
+
 // Local change: PrintWindow paints black where a window lets something else through.
 // Glass windows get the color of the theme there, so that no dark box flies along.
 void MacGenieFillGlass(HWND hWnd, DWORD* px, size_t n) {
@@ -77,9 +85,10 @@ void MacGenieFillGlass(HWND hWnd, DWORD* px, size_t n) {
     }
 }
 
-// The round corners of a Mac app are see-through, not black.
+// The round corners of a window are see-through: 8 points in Windows 11, more in a Mac app.
 void MacGenieRoundCorners(HWND hWnd, DWORD* px, int w, int h) {
-    const int r = (int)(INT_PTR)GetPropW(hWnd, L"MacamMacRound");
+    int r = (int)(INT_PTR)GetPropW(hWnd, L"MacamMacRound");
+    if (!r && !IsZoomed(hWnd)) r = MulDiv(8, GetDpiForWindow(hWnd), 96);
     if (r <= 0 || r * 2 > w || r * 2 > h) return;
     for (int y = 0; y < r; y++) {
         for (int x = 0; x < r; x++) {

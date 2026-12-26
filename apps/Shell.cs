@@ -127,7 +127,7 @@ class MacWin : Window
         rim = U.Dyn(new Border { Margin = new Thickness(Edge), CornerRadius = all, BorderThickness = new Thickness(1), IsHitTestVisible = false }, Border.BorderBrushProperty, "Edge");
         var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = one ? new GridLength(1, GridUnitType.Star) : new GridLength(sideW = side) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = one ? new GridLength(0) : new GridLength(1, GridUnitType.Star) }); Frame.Child = g;
         Grid.SetColumnSpan(back, 2); g.Children.Add(back); left = U.Dyn(new Border { CornerRadius = lr, BorderThickness = new Thickness(0, 0, 1, 0), Child = LeftSide }, Border.BackgroundProperty, "SideBg"); U.Dyn(left, Border.BorderBrushProperty, "Line"); g.Children.Add(left);
-        Grid.SetColumn(RightSide, 1); g.Children.Add(RightSide); g.SizeChanged += (s, e) => Round(); left.SizeChanged += (s, e) => Hole();
+        Grid.SetColumn(RightSide, 1); g.Children.Add(RightSide); g.SizeChanged += (s, e) => Round(); left.SizeChanged += (s, e) => { Hole(); Inset(); };
 
         var lights = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(15, 16, 0, 0), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         // On the left, in the order of a Mac: close, minimize, zoom.
@@ -225,12 +225,14 @@ class MacWin : Window
 
     // ---- What is behind the window shows through the left side ----
     // The window's own color leaves the sidebar out, so only the sidebar's film (SideBg) is over what is really there.
+    double glass;   // Its width, 0: nothing shows through.
     void Hole()
     {
-        var g = (Grid)Frame.Child; double r = Frame.CornerRadius.TopLeft; var all = new RectangleGeometry(new Rect(0, 0, g.ActualWidth, g.ActualHeight), r, r); var m = left.Margin.Left; double w = left.ActualWidth, h = left.ActualHeight;
+        var g = (Grid)Frame.Child; double r = Frame.CornerRadius.TopLeft; var all = new RectangleGeometry(new Rect(0, 0, g.ActualWidth, g.ActualHeight), r, r); var m = left.Margin.Left; double w = left.ActualWidth, h = left.ActualHeight; glass = 0;
         if (one || plain || sideOff || U.Look == 3 || w < 3 || h < 3) { back.Data = all; return; }
         // It ends one point inside the edge line, or it shows as a dark outline.
         double c = left.CornerRadius.TopRight; back.Data = new CombinedGeometry(GeometryCombineMode.Exclude, all, m > 0 ? new RectangleGeometry(new Rect(m + 1, m + 1, w - 2, h - 2), c - 1, c - 1) : new RectangleGeometry(new Rect(0, 0, w - 1, h)));
+        glass = w;
     }
     // What reaches the corner of the window is cut round with it.
     void Round() { var g = (Grid)Frame.Child; double r = Frame.CornerRadius.TopLeft; g.Clip = new RectangleGeometry(new Rect(0, 0, g.ActualWidth, g.ActualHeight), r, r); Hole(); Inset(); }
@@ -328,7 +330,10 @@ class MacWin : Window
     }
     // Tells the minimize animation how wide the see-through margin is, in pixels, so it leaves it out.
     // For the genie: the see-through margin and the round corners.
-    void Inset() { var src = PresentationSource.FromVisual(this); if (src == null) return; var hw = new WindowInteropHelper(this).Handle; double k = src.CompositionTarget.TransformToDevice.M11; SetPropW(hw, "MacamMacInset", (IntPtr)(int)Math.Round(Edge * k)); SetPropW(hw, "MacamMacRound", (IntPtr)(int)Math.Round(Frame.CornerRadius.TopLeft * k)); }
+    void Inset() { var src = PresentationSource.FromVisual(this); if (src == null) return; var hw = new WindowInteropHelper(this).Handle; double k = src.CompositionTarget.TransformToDevice.M11; SetPropW(hw, "MacamMacInset", (IntPtr)(int)Math.Round(Edge * k)); SetPropW(hw, "MacamMacRound", (IntPtr)(int)Math.Round(Frame.CornerRadius.TopLeft * k));
+        // For the genie: where the see-through side is, and the film over it.
+        var f = left.Background as SolidColorBrush; long v = 0; if (glass > 0 && f != null && f.Color.A < 255) v = (long)Math.Round(left.Margin.Left * k) | (long)f.Color.A << 8 | (long)Math.Round(glass * k) << 16 | (long)f.Color.R << 32 | (long)f.Color.G << 40 | (long)f.Color.B << 48;
+        SetPropW(hw, "MacamMacGlass", new IntPtr(v)); }
     // Close: the window first goes down into the Dock like a minimize (the genie), then the app quits.
     void Quit()
     {
@@ -388,6 +393,7 @@ class MacWin : Window
 
     IntPtr Proc(IntPtr h, int m, IntPtr w, IntPtr l, ref bool done)
     {
+        if (m == 0x112 && (w.ToInt64() & 0xFFF0) == 0xF060) { done = true; Quit(); return IntPtr.Zero; }   // Alt+F4 and "Close window" go down into the Dock as well.
         if (m == 0x1E) TimeZoneInfo.ClearCachedData(); // The time or time zone of Windows changed; .NET keeps the old zone otherwise.
         if (m == 0x4A) // Another start hands over its argument.
         {
