@@ -41,6 +41,7 @@ static class Pages
         P("appearance", "Appearance", 1, U.Dark, 1, Appearance, "dark light theme accent color icons glass");
         P("siri", "Apple Intelligence & Siri", 0xE720, U.Purple, 1, Siri, "assistant voice copilot speech");
         P("menubar", "Control Center", 0xE9E9, U.Gray, 1, MenuBar, "menu bar clock widgets logo");
+        P("widgets", "Widgets", 0xF246, U.Teal, 1, Widgets.Home, "desktop gallery clock weather photo note stack");
         P("island", "Dynamic Island", 0xE7F4, U.Dark, 1, Island, "notch music notifications");
         P("dock", "Desktop & Dock", 0xE90E, U.Dark, 1, DockPage, "size magnification hide minimize hot corners trash");
         P("displays", "Displays", 0xE706, U.Blue, 1, Displays, "brightness resolution night shift refresh rate");
@@ -77,6 +78,7 @@ static class Pages
         P("a11y.display", "Display", 0xE7F4, U.Blue, 0, AccDisplay, "transparency motion contrast color filter text size cursor", "accessibility");
         P("a11y.audio", "Audio", 0xE767, U.Blue, 0, () => U.Page(U.Group(U.Toggle("Play stereo audio as mono", Reg.Int(@"HKCU\Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", 0) != 0, v => { Reg.Set(@"HKCU\Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", v ? 1 : 0); }, "Starts with the next sound device change or sign-in."), U.Link("Captions", "ms-settings:easeofaccess-closedcaptioning"))), "mono captions", "accessibility");
         foreach (var c in Caps) { var x = c; P("privacy." + x.Key, x.Name, x.Glyph, x.Color, 0, () => CapPage(x), "permission apps", "privacy"); }
+        P("widgets.add", "Add Widget", 0, 0, 0, Widgets.Gallery, "gallery make create", "widgets"); P("widgets.edit", "Widget", 0, 0, 0, Widgets.Editor, "", "widgets");
         P("notif.app", "App", 0, 0, 0, NotifApp, "", "notifications");
         // Pages that only make sense for a chosen item don't belong in the search.
         ById["network.detail"].Title = "Details"; ById["notif.app"].Title = "Notifications";
@@ -89,7 +91,7 @@ static class Pages
         t("trackpad", () => { Win.Touch v; if (Win.GetTouch(out v)) Win.SetTouch(v); }); t("brightness", () => { int b = Power.Read(Power.Bright, Power.OnAc); if (b >= 0) Power.Write(Power.Bright, Power.OnAc, b); });
         t("sleep", () => Power.Write(Power.SleepAfter, false, Power.Read(Power.SleepAfter, false))); t("plan", () => Power.Active = Power.Active); t("volume", () => { double v = Snd.Get(0); if (v >= 0) { Snd.Set(0, v); Snd.Mute(0, Snd.Muted(0)); } });
         t("sound output", () => { var d = Snd.List(0).FirstOrDefault(x => x.Current); if (d != null) Snd.Use(d.Id); }); t("focus", () => Snd.Focus = Snd.Focus); t("key repeat", () => Win.Ok(Win.SystemParametersInfoW(11, Win.Get(10), IntPtr.Zero, 0))); t("mouse speed", () => Win.Ok(Win.SystemParametersInfoW(0x71, 0, (IntPtr)Win.Get(0x70), 0)));
-        t("display", () => Scr.Set(Scr.Now, false)); t("printer", () => { var p = new System.Drawing.Printing.PrinterSettings().PrinterName; if (p != "") Win.Ok(Win.SetDefaultPrinterW(p)); }); t("dock", () => { DS.Set("selfCheck", 5); if (DS.Get("selfCheck", 0) != 5) throw new Exception("not kept"); using (var k = Registry.CurrentUser.CreateSubKey(@"Software\MacamMac")) k.DeleteValue("selfCheck"); });
+        t("display", () => Scr.Set(Scr.Now, false)); t("printer", () => { var p = new System.Drawing.Printing.PrinterSettings().PrinterName; if (p != "") Win.Ok(Win.SetDefaultPrinterW(p)); }); t("widgets", Widgets.Check); t("dock", () => { DS.Set("selfCheck", 5); if (DS.Get("selfCheck", 0) != 5) throw new Exception("not kept"); using (var k = Registry.CurrentUser.CreateSubKey(@"Software\MacamMac")) k.DeleteValue("selfCheck"); });
     }
 
     static FrameworkElement ModToggle(string label, string key, bool def = true, string sub = null) { return U.Toggle(label, DS.On(key, def), v => DS.Set(key, v ? 1 : 0), sub); }
@@ -381,7 +383,7 @@ static class Pages
     static UIElement MenuBar()
     {
         return U.Page(U.Head("Menu Bar"), U.Group(ModToggle("Show File, Edit, View and other menus", "menuBarMenus"), ModToggle("Keep the menu bar above windows", "menuBarOnTop", false, "Windows start below it, as on a Mac."), U.Popup("Menu bar logo", new[] { "Apple", "Windows" }, DS.Get("menuBarWindowsLogo", 0), i => DS.Set("menuBarWindowsLogo", i))),
-            U.Head("Desktop"), U.Group(U.Toggle("Show widgets on the desktop", DS.Get("hideDesktopWidgets", 0) == 0, v => DS.Set("hideDesktopWidgets", v ? 0 : 1)), ModToggle("Clock on the desktop", "desktopClock"), U.SliderRow("Clock size", 40, 250, DS.Get("clockSize", 100), v => DS.Set("clockSize", (int)v), false, "Small", "Large")),
+            U.Head("Desktop"), U.Group(U.Toggle("Show widgets on the desktop", DS.Get("hideDesktopWidgets", 0) == 0, v => DS.Set("hideDesktopWidgets", v ? 0 : 1)), U.Nav("Widgets", "widgets", 0xF246, U.Teal, null, "Add your own and change each one"), ModToggle("Clock on the desktop", "desktopClock"), U.SliderRow("Clock size", 40, 250, DS.Get("clockSize", 100), v => DS.Set("clockSize", (int)v), false, "Small", "Large")),
             U.Head("Control Center Modules"), U.Group(U.Nav("Wi‑Fi", "wifi", 0xE701, U.Blue), U.Nav("Bluetooth", "bluetooth", 0xE702, U.Blue), U.Nav("Focus", "focus", 0xE708, U.Indigo), U.Nav("Display", "displays", 0xE706, U.Blue), U.Nav("Sound", "sound", 0xE767, U.Pink), U.Nav("Battery", "battery", 0xE83F, U.Green)));
     }
     static UIElement Island()

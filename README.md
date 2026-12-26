@@ -37,6 +37,7 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 ## Features
 
 - Dock, menu bar, Dynamic Island, Control Center, Spotlight, Launchpad, desktop clock and widgets.
+- Make your own widgets: 26 kinds in up to 8 sizes (square, wide, tall, circle, capsule). Click + in the menu bar, or open System Settings > Widgets. Each widget has its own color, brightness, transparency, blur, corners, shape, font, scale and times to show. Control Center, Spotlight and the other panels can be dragged while they are open.
 - Four looks to choose from in System Settings > Appearance: Golden Gate, Tahoe, Sequoia and Leopard. The dock, menu bar, menus, Control Center, Spotlight, app windows and the boxes of Windows all follow it, together with light or dark and the Default, Dark, Clear or Tinted style.
 - 34 apps that work with the real PC: your files, processes, disks, fonts, printers, sound devices and settings.
 - Weather follows the location of the PC it runs on, and Clock follows its time zone.
@@ -104,6 +105,8 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 | Timers | Calendar week | Reminders in columns |
 | ![Finder as a list](screenshots/finder-list.png) | ![3D graph](screenshots/grapher-3d.png) |   |
 | Finder as a list | 3D graph |   |
+| ![Widgets settings](screenshots/settings-widgets.png) | ![Add Widget](screenshots/widget-gallery.png) | ![The look of one widget](screenshots/widget-editor.png) |
+| Widgets settings | Add Widget | The look of one widget |
 
 The pictures show the light theme. The app pictures come from each app's self-check (`--shots`) with sample data. Names of the PC, its Wi-Fi and its programs are replaced in the desktop, Finder, Activity Monitor and System Information pictures; the app windows and the laptop are composed into the first two pictures, and the video frame into the QuickTime picture. The photographs are CC0 (Unsplash, through [Wikimedia Commons](https://commons.wikimedia.org/)).
 

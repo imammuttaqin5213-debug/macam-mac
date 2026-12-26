@@ -22,7 +22,7 @@ using Side = System.Windows.Controls.Dock;
 static class Start
 {
     [STAThread]
-    static int Main(string[] a) { return App.Run(a, "Weather", x => { var w = new WeatherWin(); App.Win = w; return w; }, dir => ((WeatherWin)App.Win).Check(dir)); }
+    static int Main(string[] a) { if (a.Contains("--widget")) return WeatherWin.Brief(); return App.Run(a, "Weather", x => { var w = new WeatherWin(); App.Win = w; return w; }, dir => ((WeatherWin)App.Win).Check(dir)); }
 }
 
 class City { public string Name, Region; public double Lat, Lon; public bool Me; public string Head { get { return Me ? "My Location" : Name; } } }
@@ -84,6 +84,29 @@ class WeatherWin : MacWin
     void Load(City c)
     {
         var k = Key_(c); if (App.Testing || !asked.Add(k)) return; U.Async(() => { var j = Get(Url(c)).Replace("\n", ""); var s = Parse(j); try { var d = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(Get("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + N(c.Lat) + "&longitude=" + N(c.Lon) + "&current=us_aqi")); var a = ((Dictionary<string, object>)d["current"])["us_aqi"]; if (a != null) s.Aqi = Convert.ToDouble(a, CultureInfo.InvariantCulture); } catch (WebException) { } File.WriteAllText(Kept(c), j + "\n" + (double.IsNaN(s.Aqi) ? "" : N(s.Aqi))); return s; }, s => { asked.Remove(k); got[k] = s; Fill(); if (cur == c || map) See(); }, e => { asked.Remove(k); if (cur == c && !got.ContainsKey(k)) { body.Background = Paint(null); body.Child = X.Empty("Weather Unavailable\nCheck the internet connection. " + e.Message); } });
+    }
+    // For the widgets on the desktop, without a window: the saved cities in a small text file, in the unit chosen here.
+    public static int Brief()
+    {
+        bool first; using (var one = new System.Threading.Mutex(true, "MacamWeatherBrief", out first))
+        {
+            if (!first) return 0; ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; bool f = Reg.Int(@"HKCU\Software\MacamMac", "weatherF", 0) != 0, any = false; Func<double, string> t = v => double.IsNaN(v) ? "0" : Math.Round(f ? v * 1.8 + 32 : v).ToString(CultureInfo.InvariantCulture), n = v => double.IsNaN(v) ? "0" : Math.Round(v).ToString(CultureInfo.InvariantCulture); var o = new List<string[]>();
+            var list = Store.Read("weather.txt").Where(r => r.Length >= 4).Select(r => new City { Name = r[0], Lat = X.Num(r[2]), Lon = X.Num(r[3]) }).Take(12).ToList(); if (list.Count == 0) { var h = World.Home(); list.Add(new City { Name = h.Name, Lat = h.Lat, Lon = h.Lon }); }
+            foreach (var c in list)
+            {
+                Sky s = null; var file = Kept(c); try
+                {
+                    var old = File.Exists(file) ? File.ReadAllText(file).Split('\n') : null; if (old == null || File.GetLastWriteTime(file) < DateTime.Now.AddMinutes(-15)) { try { var j = Get(Url(c)).Replace("\n", ""); s = Parse(j); File.WriteAllText(file, j + "\n" + (old != null && old.Length > 1 ? old[1] : "")); } catch (WebException e) { App.Log(e); } }
+                    if (s == null) { if (old == null || File.GetLastWriteTime(file) < DateTime.Now.AddDays(-2)) continue; s = Parse(old[0]); } if (s.Days.Count == 0) continue; any = true;
+                }
+                catch (Exception e) { App.Log(e); continue; }
+                o.Add(new[] { "city", c.Name, Says(s.Code, s.Day), t(s.Temp), t(s.Days[0].Hi), t(s.Days[0].Lo), t(s.Feels), n(s.Hum), n(s.Wind), s.Code.ToString(), s.Day ? "1" : "0" }); bool now = true;
+                foreach (var h in s.Hours.Where(h => h.At > s.Now.AddHours(-1)).Take(12)) { o.Add(new[] { "hour", now ? "Now" : h.At.ToString(K.Loc.DateTimeFormat.ShortTimePattern.Contains("H") ? "HH" : "h tt", K.En), t(now ? s.Temp : h["temperature_2m"]), (now ? s.Code : (int)h["weather_code"]).ToString(), h["is_day"] != 0 ? "1" : "0" }); now = false; }
+                foreach (var d in s.Days) o.Add(new[] { "day", d.At == s.Now.Date ? "Today" : d.At.ToString("ddd", K.En), t(d.Lo), t(d.Hi), d.Code.ToString(), n(d.Rain) });
+            }
+            // An empty file would hide the last good one.
+            if (any) Store.Write(System.IO.Path.Combine("WeatherCache", "widget.txt"), o); return any ? 0 : 1;
+        }
     }
     static string Url(City c) { return "https://api.open-meteo.com/v1/forecast?latitude=" + N(c.Lat) + "&longitude=" + N(c.Lon) + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,precipitation,weather_code,is_day&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,precipitation_probability,precipitation,pressure_msl,visibility,wind_speed_10m,wind_gusts_10m,uv_index,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=10&models=best_match," + string.Join(",", Blend); }
     // The middle of the German, British and French models. Against real airport thermometers (December 2026, Java and Bali) it was off by 1.0 degrees, "best_match" alone by 1.5 and too cold.

@@ -10,7 +10,7 @@ $refs = $refs | ForEach-Object { "/r:$_" }
 New-Item -ItemType Directory -Force "$here\out" | Out-Null
 # Name, icon, sources.
 $apps = @(
-    @('System Settings', 'settings', 'App.cs', 'Pages.cs'), @('Finder', 'finder', 'Finder.cs'),
+    @('System Settings', 'settings', 'App.cs', 'Pages.cs', 'Widgets.cs'), @('Finder', 'finder', 'Finder.cs'),
     @('Calculator', 'calculator', 'Kit.cs', 'Calculator.cs'), @('Notes', 'notes', 'Kit.cs', 'Notes.cs'), @('Reminders', 'reminders', 'Kit.cs', 'Reminders.cs'),
     @('Calendar', 'calendar', 'Kit.cs', 'Calendar.cs'), @('Clock', 'clock', 'Kit.cs', 'Map.cs', 'Clock.cs'), @('Activity Monitor', 'activity', 'Kit.cs', 'Extra.cs', 'Activity.cs'),
     @('Stickies', 'stickies', 'Kit.cs', 'Extra.cs', 'Stickies.cs'), @('TextEdit', 'textedit', 'Kit.cs', 'Extra.cs', 'TextEdit.cs'), @('Chess', 'chess', 'Kit.cs', 'Extra.cs', 'Chess.cs'),

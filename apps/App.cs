@@ -18,13 +18,14 @@ static class Start
     static int Main(string[] a)
     {
         var only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault() ?? "";
-        U.BlueSide = true; return App.Run(a, "System Settings", page => { var w = new SettingsWin(); App.Win = w; w.Go(Pages.ById.ContainsKey(page) ? page : "general"); return w; }, dir =>
+        U.BlueSide = true; return App.Run(a, "System Settings", page => { var w = new SettingsWin(); App.Win = w; page = Widgets.Target(page); w.Go(Pages.ById.ContainsKey(page) ? page : "general"); return w; }, dir =>
         {
             if (only != "") App.Patience = 45;
             foreach (var light in new[] { true, false })
             {
                 App.Win.Theme(light);
-                foreach (var p in Pages.All.Where(x => (only == "" || only.Split(',').Contains(x.Id)) && (light || x.Id == "appearance" || x.Id == "general" || x.Id == "dock"))) { App.Win.Go(p.Id); App.Shot(System.IO.Path.Combine(dir, p.Id + (light ? "" : "-dark") + ".png")); }
+                if (light && (only == "" || only == "widgets")) Widgets.Shots(n => App.Shot(System.IO.Path.Combine(dir, n + ".png")));
+                foreach (var p in Pages.All.Where(x => !x.Id.StartsWith("widgets") && (only == "" || only.Split(',').Contains(x.Id)) && (light || x.Id == "appearance" || x.Id == "general" || x.Id == "dock"))) { App.Win.Go(p.Id); App.Shot(System.IO.Path.Combine(dir, p.Id + (light ? "" : "-dark") + ".png")); }
             }
             if (only == "" || only == "write") Pages.CheckWrites();
             Console.WriteLine("pages " + Pages.All.Count);
@@ -58,7 +59,7 @@ class SettingsWin : MacWin
         bar.Children.Add(Caps(back, U.Dyn(new Border { Width = 1, Height = 16 }, Border.BackgroundProperty, "Line"), fwd)); title.Margin = new Thickness(12, 0, 0, 0); bar.Children.Add(title); DockPanel.SetDock(bar, Side.Top); RightSide.Children.Add(bar); RightSide.Children.Add(body);
         PreviewMouseDown += (s, e) => { if (e.ChangedButton == MouseButton.XButton1) Step(-1); if (e.ChangedButton == MouseButton.XButton2) Step(1); };
         PreviewKeyDown += (s, e) => { if (Keyboard.Modifiers != ModifierKeys.Control) return; if (e.Key == Key.F) find.Focus(); if (e.Key == Key.OemOpenBrackets) Step(-1); if (e.Key == Key.OemCloseBrackets) Step(1); };
-        Menu();
+        StateChanged += (s, e) => { if (at >= 0) Widgets.Editing(hist[at].StartsWith("widgets") && WindowState != WindowState.Minimized); }; Menu();
     }
 
     void Menu()
@@ -71,7 +72,7 @@ class SettingsWin : MacWin
             ac.Children.Add(ap); side.Items.Add(new ListBoxItem { Content = ac, Tag = "account", Height = 48, Margin = new Thickness(0, 0, 0, 8) });
         }
         // Pages of one chosen item aren't found by searching.
-        foreach (var p in Pages.All.Where(x => q == "" ? x.Parent == null && x.Id != "account" : x.Id != "network.detail" && x.Id != "notif.app" && (x.Title + " " + x.Words).ToLowerInvariant().Contains(q)))
+        foreach (var p in Pages.All.Where(x => q == "" ? x.Parent == null && x.Id != "account" : x.Id != "network.detail" && x.Id != "widgets.edit" && x.Id != "notif.app" && (x.Title + " " + x.Words).ToLowerInvariant().Contains(q)))
         {
             var top = p; while (top.Parent != null) top = Pages.ById[top.Parent];
             var r = new StackPanel { Orientation = Orientation.Horizontal }; var own = p.Glyph != 0 ? p : top; r.Children.Add(U.Badge(own.Glyph, own.Color));
@@ -92,18 +93,19 @@ class SettingsWin : MacWin
         side.SelectedItem = it; if (it != null) it.BringIntoView(); quiet = false;
     }
 
-    protected override void Asked(string p) { if (Pages.ById.ContainsKey(p)) Go(p); }
+    protected override void Asked(string p) { p = Widgets.Target(p); if (Pages.ById.ContainsKey(p)) Go(p); }
     public override void Go(string id)
     {
-        if (at < 0 || hist[at] != id) { hist.RemoveRange(at + 1, hist.Count - at - 1); hist.Add(id); at++; }
+        if (at < 0 || hist[at] != id || id == "widgets.edit") { hist.RemoveRange(at + 1, hist.Count - at - 1); hist.Add(id); at++; }
         Show(at);
     }
+    public void Scroll(double y) { body.UpdateLayout(); body.ScrollToVerticalOffset(y); }   // For the self-check.
     void Step(int d) { if (at + d >= 0 && at + d < hist.Count) { at += d; Show(at); } }
     public override string Current { get { return hist[at]; } }
     public override void Refresh() { var y = body.VerticalOffset; Show(at); body.UpdateLayout(); body.ScrollToVerticalOffset(y); }
     void Show(int i)
     {
-        var p = Pages.ById[hist[i]]; title.Text = p.Title; back.IsEnabled = i > 0; fwd.IsEnabled = i < hist.Count - 1; UIElement c;
+        var p = Pages.ById[hist[i]]; title.Text = p.Id == "widgets.edit" ? Widgets.Title : p.Title; Widgets.Editing(p.Id.StartsWith("widgets") && WindowState != WindowState.Minimized); back.IsEnabled = i > 0; fwd.IsEnabled = i < hist.Count - 1; UIElement c;
         try { c = p.Build(); } catch (Exception e) { App.Log(e); c = U.Group(U.Row("This page couldn't be read", null, e.Message)); }
         body.Content = new Border { Padding = new Thickness(18, 6, 18, 14), Child = c, MaxWidth = 900 }; body.ScrollToTop(); Mark();
     }
