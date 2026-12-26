@@ -64,7 +64,7 @@ static class Pages
         P("trackpad", "Trackpad", 0xEFA5, U.Gray, 5, Trackpad, "touchpad gestures tap natural scrolling");
         P("printers", "Printers & Scanners", 0xE749, U.Gray, 5, Printers, "print");
 
-        P("effects", "Transparency & Effects", 0xE794, U.Blue, 0, Effects, "glass liquid blur springy animation", "appearance");
+        P("effects", "Transparency & Effects", 0xE794, U.Blue, 0, Effects, "glass liquid blur springy animation transparency widgets spotlight clear", "appearance");
         P("about", "About", 0xE7F8, U.Gray, 0, About, "chip memory serial name version windows", "general");
         P("update", "Software Update", 0xE895, U.Gray, 0, Update, "windows update", "general");
         P("storage", "Storage", 0xEDA2, U.Gray, 0, Storage, "disk space trash", "general");
@@ -373,7 +373,7 @@ static class Pages
     }
     static UIElement Effects()
     {
-        return U.Page(U.Group(U.SliderRow("Liquid Glass", 0, 100, DS.Get("glassTint", 20), v => DS.Set("glassTint", (int)v), false, "Clear", "Tinted"), U.Toggle("Transparency", Reg.Int(Pers, "EnableTransparency", 1) != 0, v => { Reg.Set(Pers, "EnableTransparency", v ? 1 : 0); App.Win.Theme(App.Win.IsLight); U.Async(() => { Win.Changed("ImmersiveColorSet"); return 0; }, r => { }); }, "The wallpaper shines through the left side of windows."), ModToggle("Glass in File Explorer", "explorerGlass"), ModToggle("Springy movement", "jellyEffect"), U.SliderRow("Animation speed", 25, 200, DS.Get("animationSpeed", 100), v => DS.Set("animationSpeed", (int)v), false, "Slow", "Fast", 0, 0, 100)));
+        return U.Page(U.Group(U.SliderRow("Liquid Glass", 0, 100, DS.Get("glassTint", 20), v => DS.Set("glassTint", (int)v), false, "Clear", "Tinted"), Widgets.Films()[0], Widgets.Films()[1], U.Toggle("Transparency", Reg.Int(Pers, "EnableTransparency", 1) != 0, v => { Reg.Set(Pers, "EnableTransparency", v ? 1 : 0); App.Win.Theme(App.Win.IsLight); U.Async(() => { Win.Changed("ImmersiveColorSet"); return 0; }, r => { }); }, "The wallpaper shines through the left side of windows."), ModToggle("Glass in File Explorer", "explorerGlass"), ModToggle("Springy movement", "jellyEffect"), U.SliderRow("Animation speed", 25, 200, DS.Get("animationSpeed", 100), v => DS.Set("animationSpeed", (int)v), false, "Slow", "Fast", 0, 0, 100)));
     }
     static UIElement Siri()
     {

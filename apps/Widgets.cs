@@ -198,9 +198,15 @@ static class Widgets
         var rows = mine.Select(r => Line(r, U.Badge(Of(r).Glyph, Of(r).Color, 26), Name(r), SizeNames[Math.Max(0, SizeIds.IndexOf(r["size"] == "" ? 's' : r["size"][0]))] + (r.Int("lock", 0) != 0 ? ", locked" : "") + (r.Int("top", 0) != 0 ? ", on top" : ""))).Cast<UIElement>().ToList();
         if (rows.Count == 0) rows.Add(U.Row("No widgets of your own yet", U.Btn("Add…", () => App.Win.Go("widgets.add")), "What you add is listed here."));
         bool touched = Built.Any(b => Rec.Load(b.Id).F.Count > 0);
-        return U.Page(top, U.Group(U.Toggle("Show widgets on the desktop", shown, v => DS.Set("hideDesktopWidgets", v ? 0 : 1)), U.Popup("Dim widgets on desktop", new[] { "Never", "While an app is in use", "Always" }, all.Int("dim", 0), i => all.Set("dim", i == 0 ? "" : i.ToString()), "Dimmed widgets lose their colors."), U.Toggle("Snap to each other", all.Int("snap", 1) != 0, v => all.Set("snap", v ? "" : "0"), "Hold Alt while dragging for any place.")),
+        return U.Page(top, U.Group(U.Toggle("Show widgets on the desktop", shown, v => DS.Set("hideDesktopWidgets", v ? 0 : 1)), U.Popup("Dim widgets on desktop", new[] { "Never", "While an app is in use", "Always" }, all.Int("dim", 0), i => all.Set("dim", i == 0 ? "" : i.ToString()), "Dimmed widgets lose their colors."), U.Toggle("Snap to each other", all.Int("snap", 1) != 0, v => all.Set("snap", v ? "" : "0"), "Hold Alt while dragging for any place.")), U.Group(Films()),
             U.Head("Your Widgets"), U.Group(rows), U.Head("On the Desktop"), U.Group(Built.Select(b => (UIElement)Line(Rec.Load(b.Id), U.Badge(b.Glyph, b.Color, 26), b.Name, b.Sub))),
             touched ? U.Buttons(U.Btn("Restore Original Widgets…", () => App.Win.Ask("Restore the original widgets?", "The widgets under “On the Desktop” look as they did at first. Your own widgets stay.", "Restore", () => { foreach (var b in Built) new Rec { Id = b.Id }.Delete(); App.Win.Refresh(); }))) : null);
+    }
+    // How see-through all widgets, or Spotlight, are: 50 is as the chosen style has it.
+    public static UIElement[] Films()
+    {
+        var all = Rec.Load("all"); Func<string, string, FrameworkElement> f = (label, key) => U.SliderRow(label, 0, 100, all.Int(key, 50), v => { int n = (int)Math.Round(v); if (Math.Abs(n - 50) < 3) n = 50; all.Set(key, n == 50 ? "" : n.ToString()); }, true, "Solid", "Clear", 0, 0, 50);
+        return new UIElement[] { f("Widget transparency", "film"), f("Spotlight transparency", "spotFilm") };
     }
     static bool On(Rec r) { return r.Int("on", 1) != 0 && (r.Id != "b9" || DS.On("desktopClock")) && (r.Id != "b3" || DS.On("spotlight")); }
     static void On(Rec r, bool v) { if (v && r.Id == "b9" && !DS.On("desktopClock")) DS.Set("desktopClock", 1); if (v && r.Id == "b3" && !DS.On("spotlight")) DS.Set("spotlight", 1); r.Set("on", v ? "" : "0"); }

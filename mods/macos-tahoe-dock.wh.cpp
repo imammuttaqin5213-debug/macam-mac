@@ -783,16 +783,12 @@ struct GlassTone {
 // One palette for the widgets, the panels, the bar and the dock, so that they
 // always match. over: on top of windows, where Clear would be hard to read.
 bool GlassLight(bool) {
-    if (g_widgetStyle == 1 || g_widgetStyle == 2) {
-        return false;  // Dark, and Clear: white on glass, as in Apple's Control Center.
-    }
-    // Default keeps its dark glass in Light mode too: only Tinted follows it. Leopard was always light.
-    return g_macStyle == 3 || (g_widgetStyle == 3 && g_widgetLight);
+    // Dark glass in Light mode too, white on it. Leopard was always light.
+    return g_macStyle == 3 && g_widgetStyle == 0;
 }
 GlassTone GlassPalette(bool light, bool over) {
     if (g_widgetStyle == 3) {
-        // Tinted: a slate-blue glass, the desktop still showing through.
-        return light ? GlassTone{190, 214, 228, 236} : GlassTone{176, 52, 82, 98};
+        return GlassTone{178, 13, 55, 104};  // Tinted: deep blue glass, the desktop still showing through.
     }
     if (g_widgetStyle == 2) {
         // Clear, as in macOS 26: hardly a film over the wallpaper. A bright one is dimmed
@@ -824,6 +820,10 @@ bool UnderGlass() {
     return g_widgetStyle == 2 || (g_widgetStyle == 0 && g_macStyle != 3);
 }
 
+// How see-through all widgets and Spotlight are (System Settings): 50 as the look has
+// it, 0 solid, 100 nearly no film at all.
+int g_filmWidgets = 50, g_filmSpot = 50;
+
 // How one widget looks: its own choices over the shared glass (System Settings >
 // Widgets). Whatever is not chosen follows Appearance.
 struct WLook {
@@ -841,9 +841,11 @@ struct WLook {
     int when = 0;                   // Shown: 0 always, 1 by day, 2 at night.
     int hide = 0;                   // The left group: a bit for every hidden tile.
     bool on = true, lock = false, top = false, mono = false;
+    bool film = true, spot = false;  // Follows the shared transparency; the one of Spotlight.
 
     float K() const { return scale / 100.0f; }
     bool Own() const { return color >= 0 || bright || clear >= 0; }
+    int Film() const { return !film ? 50 : spot ? g_filmSpot : g_filmWidgets; }
     GlassTone Tone(GlassTone t, bool second = false) const {
         if (color >= 0) {
             const int c = second && color2 >= 0 ? color2 : color;
@@ -859,11 +861,19 @@ struct WLook {
         if (clear >= 0) {
             t.a = (BYTE)std::max(3, 255 * (100 - clear) / 100);  // Never nothing: it still takes clicks.
         }
+        if (const int f = Film(); f > 50) {
+            t.a = (BYTE)std::max(3, t.a * (100 - f) / 50);
+        } else if (f < 50) {
+            if (g_widgetStyle == 2 && !Own()) {
+                t = {t.a, 24, 32, 40};  // Clear turns to smoked glass, not to white paper.
+            }
+            t.a = (BYTE)(t.a + (255 - t.a) * (50 - f) / 50);
+        }
         return t;
     }
     // Whether its text has to be dark.
     bool Light(bool usual) const {
-        if (!Own()) {
+        if (!Own() && Film() == 50) {
             return usual;
         }
         const GlassTone t = Tone(GlassPalette(usual, false)), u = Tone(t, true);
@@ -877,7 +887,7 @@ struct WLook {
     size_t Key() const {
         size_t h = 17;
         for (int v : {color, color2, bright, clear, blur, corner, shine, shadow, ink, accent, font, shape, alpha,
-                      scale, hide, (int)mono}) {
+                      scale, hide, (int)mono, Film()}) {
             h = h * 1000003 + (size_t)(v + 7);
         }
         return h;
@@ -1268,12 +1278,9 @@ bool GlassIsClear() {
 bool GlassIsLight() {
     // Clear glass follows Appearance, like the widgets.
     if (g_s.glassColor == 3) {
-        if (g_macStyle == 3 && g_widgetStyle != 1 && g_widgetStyle != 2) {
-            return true;  // Leopard's shelf is light glass.
-        }
-        return g_wallSeen ? GlassLight(false) : g_widgetStyle == 3 && IsLightTheme();  // The widgets know once they run.
+        return GlassLight(false);
     }
-    return g_s.glassColor == 1 || (g_s.glassColor == 2 && IsLightTheme()) || (g_macStyle == 3 && g_widgetStyle != 1);
+    return g_s.glassColor == 1 || (g_s.glassColor == 2 && IsLightTheme()) || GlassLight(false);
 }
 
 std::wstring ClassName(wf::IInspectable const& obj) {
@@ -1623,11 +1630,12 @@ void OpenFinder(PCWSTR place, PCWSTR windows) {
 }
 
 // The macOS style icon for an app, from icons\map.txt ("part of the id=icon").
-bool LoadMacIcon(std::wstring const& id, HdIcon& ic) {
+// plain: in its own colors, whatever the look (the Dock).
+bool LoadMacIcon(std::wstring const& id, HdIcon& ic, bool plain) {
     int on = 1, look = 0;
     OwnSetting(L"macIcons", &on);
     OwnSetting(L"iconStyle", &look);
-    if (look == 3) {
+    if (look == 3 || plain) {
         look = 0;  // Tinted tints the glass only; the icons keep their own colours.
     }
     if (!on) {
@@ -1688,9 +1696,9 @@ bool LoadMacIcon(std::wstring const& id, HdIcon& ic) {
     return true;
 }
 
-std::shared_ptr<HdIcon> LoadHdIcon(std::wstring const& aumid) {
+std::shared_ptr<HdIcon> LoadHdIcon(std::wstring const& aumid, bool plain = false) {
     auto r = std::make_shared<HdIcon>();
-    if (LoadMacIcon(aumid, *r)) {
+    if (LoadMacIcon(aumid, *r, plain)) {
         return r;
     }
     std::wstring path = L"shell:AppsFolder\\" + aumid;
@@ -1944,7 +1952,7 @@ void IconWorker() {
         }
         std::shared_ptr<HdIcon> icon;
         try {
-            icon = LoadHdIcon(aumid);
+            icon = LoadHdIcon(aumid, true);
             if (icon && g_s.iconPlates && !icon->mac) {
                 PlateHdIcon(*icon);
             }
@@ -11342,7 +11350,13 @@ void SpotRender() {
         glass = {RectF(P, P, kSpotPanelW, kSpotFieldH),
                  RectF(P, P + SpotTop(), kSpotPanelW, ph - SpotTop())};
     }
-    auto bmp = WGlassCanvas(W, H, s, glass, kSpotFieldH / 2, 128, 0, true);
+    std::unique_ptr<Bitmap> bmp;
+    {
+        WLook film;
+        film.spot = true;
+        const WithLook with(&film);
+        bmp = WGlassCanvas(W, H, s, glass, kSpotFieldH / 2, 128, 0, true);
+    }
     Graphics g(bmp.get());
     WPaint w = WBegin(&g, s);
     // Search field; a command turns it into Siri (orb and colored rim).
@@ -18935,6 +18949,7 @@ WLook ReadLook(Fields const& f) {
     l.lock = FInt(f, L"lock", 0) != 0;
     l.top = FInt(f, L"top", 0) != 0;
     l.mono = FInt(f, L"mono", 0) != 0;
+    l.film = l.clear < 0;
     return l;
 }
 
@@ -20841,9 +20856,12 @@ bool MineLoad() {
     }
     last = now;
     g_mineAll = ReadFields(now[L"all"]);
+    g_filmWidgets = std::clamp(FInt(g_mineAll, L"film", 50), 0, 100);
+    g_filmSpot = std::clamp(FInt(g_mineAll, L"spotFilm", 50), 0, 100);
     for (int i : {0, 1, 3, 4, 9}) {
         const Fields f = ReadFields(now[L"b" + std::to_wstring(i)]);
         g_look[i] = ReadLook(f);
+        g_look[i].spot = i == 3;
         if (i == 9) {
             g_bigClockX = (float)FInt(f, L"x", 0);
             g_bigClockY = (float)FInt(f, L"y", 0);
@@ -21533,6 +21551,7 @@ bool MinePicture(COPYDATASTRUCT const* cd) {
     bool ok;
     if (own >= 0) {
         look = m.look;
+        look.spot = own == 3;
         const WithLook with(&look);
         corner = kTileR;
         if (own == 0) {
@@ -23734,7 +23753,7 @@ void NotchRender() {
     g.SetCompositingMode(CompositingModeSourceCopy);
     // Closed it's black like the real one; open it has the widgets' glass.
     const GlassTone tone = g_widgetStyle == 2   ? GlassTone{140, 18, 24, 30}
-                           : g_widgetStyle == 3 ? GlassTone{200, 40, 66, 80}
+                           : g_widgetStyle == 3 ? GlassTone{200, 13, 55, 104}
                            : g_widgetStyle == 1 ? GlassTone{215, 20, 20, 24}
                                                 : GlassTone{kGlassA, 8, 8, 14};
     SolidBrush fill(Color((BYTE)std::lround(255 + (tone.a - 255) * ec), (BYTE)(tone.r * ec),

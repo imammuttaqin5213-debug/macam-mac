@@ -38,7 +38,7 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 
 - Dock, menu bar, Dynamic Island, Control Center, Spotlight, Launchpad, desktop clock and widgets.
 - Make your own widgets: 26 kinds in up to 8 sizes (square, wide, tall, circle, capsule). Click + in the menu bar, or open System Settings > Widgets. Each widget has its own color, brightness, transparency, blur, corners, shape, font, scale and times to show. Control Center, Spotlight and the other panels can be dragged while they are open.
-- Four looks to choose from in System Settings > Appearance: Golden Gate, Tahoe, Sequoia and Leopard. The dock, menu bar, menus, Control Center, Spotlight, app windows and the boxes of Windows all follow it, together with light or dark and the Default, Dark, Clear or Tinted style.
+- Four looks to choose from in System Settings > Appearance: Golden Gate, Tahoe, Sequoia and Leopard. The dock, menu bar, menus, Control Center, Spotlight, app windows and the boxes of Windows all follow it, together with light or dark and the Default, Dark, Clear or Tinted style. The Dock icons keep their own colors in every style, and two sliders in Transparency & Effects set how clear the widgets and Spotlight are.
 - 34 apps that work with the real PC: your files, processes, disks, fonts, printers, sound devices and settings.
 - Weather follows the location of the PC it runs on, and Clock follows its time zone.
 - Music shows covers everywhere. Full songs play on its own page, with YouTube Music, adverts included, as the source of the sound.
