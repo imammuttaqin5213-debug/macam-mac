@@ -25,7 +25,7 @@ static class Start
     [STAThread]
     static int Main(string[] a)
     {
-        if (a.Contains("--unlock")) return Unlock.Run(); U.RefDark = true; U.WinTone = 0x000000;
+        if (a.Contains("--unlock")) return Unlock.Run(a.Contains("--picture")); U.RefDark = true; U.WinTone = 0x000000;
         return App.Run(a, "Face ID", x => { var w = new FaceWin(); App.Win = w; return w; }, dir => ((FaceWin)App.Win).Check(dir));
     }
 }
@@ -98,14 +98,14 @@ class Cam : IDisposable
     const string Key = @"HKCU\Software\MacamMac";
     void Light(double mid, bool now = false)
     {
-        if (busy || (++age < 3 && !now) || (double.IsNaN(up) ? mid >= .3 : mid <= .65)) return; busy = true; System.Threading.ThreadPool.QueueUserWorkItem(x => { try { Turn(); } catch (Exception e) { App.Log(e); } age = 0; busy = false; });   // Not on the camera's own thread: that one would wait for itself.
+        if (busy || (++age < 3 && !now) || (double.IsNaN(up) ? mid >= .3 : mid <= .65 && mid >= .2)) return; busy = true; System.Threading.ThreadPool.QueueUserWorkItem(x => { try { Turn(mid < .2); } catch (Exception e) { App.Log(e); } age = 0; busy = false; });   // Not on the camera's own thread: that one would wait for itself.
     }
-    void Turn()
+    void Turn(bool more)
     {
         lock (knobs)
         {
             if (dark) return; var v = cap.VideoDeviceController.Exposure; var q = v.Capabilities; if (!q.Supported || !q.AutoModeSupported) return;
-            if (double.IsNaN(up)) { var b = cap.VideoDeviceController.BacklightCompensation; if (b.Capabilities.Supported && b.TryGetValue(out back)) b.TrySetValue(b.Capabilities.Max); up = Math.Min(q.Max, q.Default + 3 * q.Step); v.TrySetAuto(false); } else if (up > q.Default - 3 * q.Step) up -= q.Step; else return; v.TrySetValue(up);
+            if (double.IsNaN(up)) { var b = cap.VideoDeviceController.BacklightCompensation; if (b.Capabilities.Supported && b.TryGetValue(out back)) b.TrySetValue(b.Capabilities.Max); up = Math.Min(q.Max, q.Default + 3 * q.Step); v.TrySetAuto(false); } else if (more) { if (up >= Math.Min(q.Max, q.Default + 5 * q.Step)) return; up += q.Step; } else if (up > q.Default - 3 * q.Step) up -= q.Step; else return; v.TrySetValue(up);
         }
     }
     // Gives the camera its own light back; nothing changes it after that.
@@ -120,16 +120,27 @@ class Cam : IDisposable
 static class Unlock
 {
     public const int Open = 77, Other = 5;
-    public static int Run()
+    // With `show` the dock gets the camera's picture for the ring of the desktop: mirrored and only Side x Side pixels, so nobody can be told on it.
+    const int Side = 24; static System.IO.MemoryMappedFiles.MemoryMappedFile held;   // Its name goes when this is collected.
+    static void Small(byte[] px, int w, int h, System.IO.MemoryMappedFiles.MemoryMappedViewAccessor to)
+    {
+        int d = h / Side, x0 = (w - d * Side) / 2; for (int y = 0; y < Side; y++) for (int x = 0; x < Side; x++)
+        {
+            int b = 0, g = 0, r = 0, n = 0; for (int j = 0; j < d; j += 3) for (int i = 0; i < d; i += 3) { int p = ((y * d + j) * w + x0 + (Side - 1 - x) * d + i) * 4; b += px[p]; g += px[p + 1]; r += px[p + 2]; n++; }
+            to.Write((y * Side + x) * 4, unchecked((int)0xFF000000) | r / n << 16 | g / n << 8 | b / n);
+        }
+    }
+    public static int Run(bool show)
     {
         try
         {
+            if (show) held = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(@"Local\MacamFacePic" + System.Diagnostics.Process.GetCurrentProcess().Id, Side * Side * 4); var pic = show ? held.CreateViewAccessor() : null;
             var l = Faces.Load(); if (l.Count == 0) return 2; var j = new Judge(l); int said = 0; var done = new System.Threading.ManualResetEvent(false); var stop = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, @"Local\MacamFaceStop" + System.Diagnostics.Process.GetCurrentProcess().Id);
             // The models load while the camera opens.
             var ready = System.Threading.Tasks.Task.Run(() => { var e = new FaceEngine(Faces.Models); e.Warm(); return e; });
             using (var cam = new Cam(Faces.Camera, 40, (px, w, h) =>
             {
-                if (ready.IsFaulted) { done.Set(); return; } if (!ready.IsCompleted) return; var e = ready.Result; if (said != 0) return; var f = e.Find(px, w, h); said = j.Next(f, () => e.Know(px, w, h, f)); if (said != 0) done.Set();
+                if (pic != null) Small(px, w, h, pic); if (ready.IsFaulted) { done.Set(); return; } if (!ready.IsCompleted) return; var e = ready.Result; if (said != 0) return; var f = e.Find(px, w, h); said = j.Next(f, () => e.Know(px, w, h, f)); if (said != 0) done.Set();
             })) {
                 // Out at once: closing the camera takes almost a second, and it closes with the program anyway.
                 int code = System.Threading.WaitHandle.WaitAny(new System.Threading.WaitHandle[] { done, stop }, 20000) != 0 ? 3 : ready.IsFaulted ? 4 : said > 0 ? Open : Other; cam.Unlight(); try { File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mac-face.log"), DateTime.Now.ToString("HH:mm:ss") + " code " + code + ": " + j + (Cam.Dark ? ", dark" : "") + ", ms " + (int)(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds); } catch (IOException) { } Environment.Exit(code); return code;
@@ -142,8 +153,8 @@ static class Unlock
 // Tells from several pictures in a row whether the person is a known one.
 class Judge
 {
-    // Pictures joined to one, and how many of those may be a stranger's before it's over.
-    public const int Join = 5, Tries = 12; readonly List<Known> known; readonly List<float[]> last = new List<float[]>(); int strange, all, none, bad; double top; public double Like;
+    // Pictures joined to one (the more, the clearer in the dark), and how many of those may be a stranger's before it's over.
+    public const int Join = 5, Most = 10, Tries = 20; readonly List<Known> known; readonly List<float[]> last = new List<float[]>(); int strange, all, none, bad; double top; public double Like;
     public Judge(List<Known> l) { known = l; }
     // Numbers only, to see why somebody wasn't let in.
     public override string ToString() { return "pictures " + all + ", without a face " + none + ", turned or unclear " + bad + ", not alike " + strange + ", most alike " + top.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture); }
@@ -151,9 +162,9 @@ class Judge
     // 1: known; -1: somebody else; 0: not sure yet. Pictures without a clear face don't count, but after them it begins anew: somebody else may have come.
     public int Next(Face f, Func<float[]> know)
     {
-        all++; if (f == null) { none++; last.Clear(); return 0; } if (!Good(f)) { bad++; return 0; } last.Add(know()); if (last.Count > Join) last.RemoveAt(0); if (last.Count < Join) return 0;
+        all++; if (f == null) { none++; last.Clear(); return 0; } if (!Good(f)) { bad++; return 0; } last.Add(know()); if (last.Count > Most) last.RemoveAt(0); if (last.Count < Join) return 0;
         // Nearly every picture has to agree by itself too: a few good ones can't carry a stranger's.
-        Like = Faces.Best(known, FaceEngine.Mean(last)); top = Math.Max(top, Like); if (Like >= FaceEngine.Same && last.Count(x => Faces.Best(known, x) >= FaceEngine.Same - .2) >= Join - 1) return 1; return ++strange >= Tries ? -1 : 0;
+        Like = Faces.Best(known, FaceEngine.Mean(last)); top = Math.Max(top, Like); if (Like >= FaceEngine.Same && last.Count(x => Faces.Best(known, x) >= FaceEngine.Same - .2) >= last.Count * .8) return 1; return ++strange >= Tries ? -1 : 0;
     }
 }
 

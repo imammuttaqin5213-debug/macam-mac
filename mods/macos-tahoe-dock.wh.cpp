@@ -276,7 +276,7 @@ Desktop Clock & Weather. What this mod adds:
   $description: A sound file (MP3 or WAV, full path) played for every notification shown in the notch. Empty = only the Windows sound. To hear only this one, set the Windows "Notification" sound to (None) in Settings > System > Sound > More sound settings > Sounds.
 - bootSound: ""
   $name: Startup sound (file)
-  $description: A WAV or MP3 file played with the Mac startup screen, heard even when the device volume is low or muted (empty = none)
+  $description: A WAV or MP3 file played when you reach the desktop after the Mac startup screen, heard even when the device volume is low or muted (empty = none)
 - explorerGlass: true
   $name: See-through File Explorer
   $description: File Explorer windows always get the clear glass of the widgets. Windows' own blur turns into a flat dark color now and then; this doesn't
@@ -496,7 +496,7 @@ struct ModSettings {
     bool quickLook = true;     // Space previews a file in File Explorer.
     bool notchNotifs = true;   // App notifications drop out of the notch.
     bool explorerGlass = true;  // File Explorer in the widgets' glass.
-    std::wstring bootSound;  // Played with the startup screen (empty: none).
+    std::wstring bootSound;  // Played after the startup screen (empty: none).
     std::wstring notifSound;   // Played for each of them (empty: none).
     bool appLock = false;      // Apps ask for a password.
     std::wstring appLockPassword;
@@ -12588,10 +12588,12 @@ struct AppLockState {
     int faceNo = 0;  // Strangers seen since the last unlock: five, and only the password helps.
     int face = 0;  // 0 not set up, 1 looking, 2 nobody known seen, 3 known, 4 no camera.
     ULONGLONG faceAt = 0;  // Since when.
+    bool faceWait = false;  // Looks once the startup screen is gone.
     HWND notch = nullptr;  // Shows it; stays a moment after the lock is gone.
     ULONGLONG notchAt = 0, notchEnd = 0;
     HMONITOR notchMon = nullptr;
     float notchS = 1;
+    bool notchRing = false;  // Of the desktop: with the ring of marks.
 };
 [[clang::no_destroy]] AppLockState g_lock;
 
@@ -12964,6 +12966,7 @@ bool g_winLocked = false, g_asleep = false;
 [[clang::no_destroy]] std::vector<HWND> g_deskCovers;  // Black, over the other screens.
 [[clang::no_destroy]] std::vector<RECT> g_deskScreens;
 extern std::atomic<HWND> g_bootWnd;
+void BootChime();
 bool DeskLocked() { return g_lock.hwnd && g_lock.key == kDeskKey; }
 
 // Whether this sign-in passed already. The key is gone after signing out, so only
@@ -12999,14 +13002,84 @@ Gdiplus::RectF LockCancelRect() {
 constexpr DWORD kFaceKnown = 77;
 // The notch of Face ID: its open size, and the times (ms) of what it shows.
 constexpr float kFaceW = 194, kFaceH = 194, kFaceEar = 12, kFaceSmallW = 120, kFaceSmallH = 28;
+// Signing in to the desktop: the ring of marks around the camera's picture, as when a
+// face is set up. Its size, how long it fills at least, and when the desktop opens after that.
+constexpr float kRingW = 294, kRingH = 311;
+constexpr int kRingScan = 3000, kRingUnlock = 950, kRingPic = 24;
 constexpr int kFaceGrow = 280, kFaceUnlock = 330, kFaceHold = 1650, kFaceShrink = 240;
 
-// One picture of it. `t`: since the state began, `open`: 0 the usual notch, 1 full size.
-void FaceNotchDraw(Gdiplus::Graphics& g, float s, int state, float t, float open) {
+// The ring, in a box of 220 x 220 around 0,0. `pic`: kRingPic x kRingPic pixels or null.
+void FaceRingDraw(Gdiplus::Graphics& g, int state, float t, float seen, const uint32_t* pic) {
     using namespace Gdiplus;
-    const float cw = kFaceW + 2 * kFaceEar;
-    const float w = kFaceSmallW + (kFaceW - kFaceSmallW) * open,
-                h = kFaceSmallH + (kFaceH - kFaceSmallH) * open;
+    auto fade = [&](float a, BYTE r, BYTE gr, BYTE b) {
+        return Color((BYTE)(255 * std::clamp(a * seen, 0.0f, 1.0f)), r, gr, b);
+    };
+    if (state == 3) {
+        // The marks close to one ring, and a tick is drawn in it.
+        const float u = std::min(1.0f, t / 160);
+        Pen p(fade(1, 64, 156, 255), 3 + 8 * u);
+        g.DrawEllipse(&p, -103.0f, -103.0f, 206.0f, 206.0f);
+        const PointF A(-22, 2), B(-7, 17), C(23, -16);
+        const float ab = 21.2f, bc = 44.6f, len = std::clamp((t - 140) / 260, 0.0f, 1.0f) * (ab + bc);
+        if (len > 0) {
+            const float x = std::min(1.0f, len / ab), y = std::max(0.0f, (len - ab) / bc);
+            GraphicsPath q;
+            q.AddLine(A, PointF(A.X + (B.X - A.X) * x, A.Y + (B.Y - A.Y) * x));
+            if (y > 0) {
+                q.AddLine(B, PointF(B.X + (C.X - B.X) * y, B.Y + (C.Y - B.Y) * y));
+            }
+            Pen k(fade(1, 64, 156, 255), 6.5f);
+            k.SetStartCap(LineCapRound);
+            k.SetEndCap(LineCapRound);
+            k.SetLineJoin(LineJoinRound);
+            g.DrawPath(&k, &q);
+        }
+        return;
+    }
+    const bool lost = state == 2 || state == 4;
+    SolidBrush disc(fade(1, 22, 22, 24));
+    g.FillEllipse(&disc, -88.0f, -88.0f, 176.0f, 176.0f);
+    if (pic && !lost) {
+        // So few pixels that it is out of focus: enough to see oneself move.
+        Bitmap b(kRingPic, kRingPic, kRingPic * 4, PixelFormat32bppRGB, (BYTE*)pic);
+        Bitmap big(196, 196, PixelFormat32bppRGB);
+        {
+            Graphics bg(&big);
+            ImageAttributes ia;
+            ia.SetWrapMode(WrapModeTileFlipXY);
+            bg.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+            bg.SetPixelOffsetMode(PixelOffsetModeHalf);
+            bg.DrawImage(&b, Rect(0, 0, 196, 196), 0, 0, kRingPic, kRingPic, UnitPixel, &ia);
+        }
+        TextureBrush tb(&big, WrapModeTileFlipXY);
+        tb.TranslateTransform(-98.0f, -98.0f);
+        g.FillEllipse(&tb, -88.0f, -88.0f, 176.0f, 176.0f);
+        SolidBrush veil(fade(1 - seen, 0, 0, 0));
+        g.FillEllipse(&veil, -88.0f, -88.0f, 176.0f, 176.0f);
+    }
+    // From the top, with the clock. The last marks wait until the face is known.
+    const int marks = 80, on = lost ? 0 : (int)(76 * std::clamp((t - 250) / (kRingScan - 250), 0.0f, 1.0f));
+    for (int i = 0; i < marks; i++) {
+        const float a = (i / (float)marks - 0.25f) * 2 * 3.14159265f, c = std::cos(a), e = std::sin(a);
+        const bool lit = i < on, next = !lost && i >= on && i < on + 3;
+        const float r = lit ? 109.0f : 104.0f;
+        Pen p(lost ? fade(1, 99, 99, 102)
+                   : lit ? fade(1, 61, 123, 255)
+                         : next ? fade(1, 124, 196, 255) : fade(1, 233, 228, 216), 2.2f);
+        p.SetStartCap(LineCapRound);
+        p.SetEndCap(LineCapRound);
+        g.DrawLine(&p, c * 94, e * 94, c * r, e * r);
+    }
+}
+
+// One picture of it. `t`: since the state began, `open`: 0 the usual notch, 1 full size.
+void FaceNotchDraw(Gdiplus::Graphics& g, float s, int state, float t, float open,
+                   bool ring = false, const uint32_t* pic = nullptr) {
+    using namespace Gdiplus;
+    const float fullW = ring ? kRingW : kFaceW, fullH = ring ? kRingH : kFaceH;
+    const float cw = fullW + 2 * kFaceEar;
+    const float w = kFaceSmallW + (fullW - kFaceSmallW) * open,
+                h = kFaceSmallH + (fullH - kFaceSmallH) * open;
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.ScaleTransform(s, s);
     {
@@ -13038,11 +13111,15 @@ void FaceNotchDraw(Gdiplus::Graphics& g, float s, int state, float t, float open
         p.SetLineJoin(LineJoinRound);
     };
     const float R = 52, cx = cw / 2 + (lost && t < 500 ? std::sin(t / 26) * 10 * (1 - t / 500) : 0),
-                cy = h / 2 + 4;
+                cy = ring ? 144 * h / fullH : h / 2 + 4;
     const float k = 0.5f + 0.5f * seen;  // Comes up with the notch.
     g.TranslateTransform(cx, cy);
     g.ScaleTransform(k, k);
-    if (state == 1 || state == 2 || state == 4 || (state == 3 && t < 180)) {
+    if (ring) {
+        if (state >= 0) {
+            FaceRingDraw(g, state, t, seen, pic);
+        }
+    } else if (state == 1 || state == 2 || state == 4 || (state == 3 && t < 180)) {
         // The four corners grow together to a rounded square, then to a ring.
         const float join = state == 3 ? std::clamp(t / 110, 0.0f, 1.0f) : 0;
         const float round = state == 3 ? std::clamp((t - 90) / 90, 0.0f, 1.0f) : 0;
@@ -13115,6 +13192,43 @@ void FaceNotchDraw(Gdiplus::Graphics& g, float s, int state, float t, float open
         SolidBrush on(Color((BYTE)(255 * seen), 50, 215, 75));  // The camera is on.
         g.FillEllipse(&on, cw / 2 - 2.5f, 9.0f, 5.0f, 5.0f);
     }
+    if (ring && state > 0) {
+        FontFamily ff(L"Segoe UI Variable Text"), plain(L"Segoe UI");
+        Font f(ff.IsAvailable() ? &ff : &plain, 12.5f, FontStyleBold, UnitPixel);
+        StringFormat mid;
+        mid.SetAlignment(StringAlignmentCenter);
+        SolidBrush white(Color((BYTE)(255 * seen), 255, 255, 255));
+        g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        g.DrawString(state == 1   ? Tr(L"Look at the screen", L"Lihat ke layar")
+                     : state == 3 ? Tr(L"Welcome", L"Selamat datang")
+                     : state == 2 ? Tr(L"Face not recognized. Click to try again",
+                                       L"Muka tidak dikenali. Klik untuk coba lagi")
+                                  : Tr(L"The camera can't be used", L"Kamera tidak bisa dipakai"),
+                     -1, &f, RectF(0, h - 45, cw, 20), &mid, &white);
+    }
+}
+
+// The camera's picture from Face ID.exe, tiny and out of focus. Only for showing.
+const uint32_t* FaceNotchPic() {
+    static uint32_t pic[kRingPic * kRingPic];
+    static HANDLE of = nullptr;
+    static bool have = false;
+    if (of != g_lock.faceProc) {
+        of = g_lock.faceProc;
+        have = have && of == nullptr;  // A new look starts without the last picture.
+    }
+    if (g_lock.faceProc) {
+        const std::wstring n = L"Local\\MacamFacePic" + std::to_wstring(GetProcessId(g_lock.faceProc));
+        if (HANDLE m = OpenFileMappingW(FILE_MAP_READ, FALSE, n.c_str())) {
+            if (void* v = MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof(pic))) {
+                memcpy(pic, v, sizeof(pic));
+                UnmapViewOfFile(v);
+                have = pic[0] != 0;
+            }
+            CloseHandle(m);
+        }
+    }
+    return have ? pic : nullptr;
 }
 
 void FaceNotchPaint(HWND h) {
@@ -13127,7 +13241,9 @@ void FaceNotchPaint(HWND h) {
         open *= 1 - c * c;
     }
     const float s = g_lock.notchS;
-    const int W = (int)std::ceil((kFaceW + 2 * kFaceEar) * s), H = (int)std::ceil(kFaceH * s) + 1;
+    const bool ring = g_lock.notchRing;
+    const int W = (int)std::ceil(((ring ? kRingW : kFaceW) + 2 * kFaceEar) * s),
+              H = (int)std::ceil((ring ? kRingH : kFaceH) * s) + 1;
     BITMAPINFO bi{};
     bi.bmiHeader = {sizeof(BITMAPINFOHEADER), W, -H, 1, 32, BI_RGB};
     void* bits = nullptr;
@@ -13140,7 +13256,8 @@ void FaceNotchPaint(HWND h) {
             Gdiplus::Bitmap view(W, H, W * 4, PixelFormat32bppPARGB, (BYTE*)bits);
             Gdiplus::Graphics g(&view);
             g.Clear(Gdiplus::Color(0, 0, 0, 0));
-            FaceNotchDraw(g, s, g_lock.notchEnd && g_lock.face == 0 ? -1 : g_lock.face, t, open);
+            FaceNotchDraw(g, s, g_lock.notchEnd && g_lock.face == 0 ? -1 : g_lock.face, t, open,
+                          ring, ring ? FaceNotchPic() : nullptr);
         }
         GdiFlush();
         SIZE size{W, H};
@@ -13197,8 +13314,13 @@ void LockFaceIdStart() {
         FaceNotchEnd();
         return;
     }
+    g_lock.faceWait = DeskLocked() && g_bootWnd;  // One after the other: DeskGuard starts it.
+    if (g_lock.faceWait) {
+        return;
+    }
     const std::wstring app = MacDir() + L"Face ID.exe";
-    std::wstring line = L"\"" + app + L"\" --unlock";
+    const bool ring = DeskLocked();
+    std::wstring line = L"\"" + app + L"\" --unlock" + (ring ? L" --picture" : L"");
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(app.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
@@ -13212,7 +13334,7 @@ void LockFaceIdStart() {
     g_lock.face = 1;
     g_lock.faceAt = GetTickCount64();
     SetTimer(g_lock.hwnd, kLockFaceTimer, 60, nullptr);
-    if (g_lock.notch && !g_lock.notchEnd && g_lock.notchS == g_lock.s &&
+    if (g_lock.notch && !g_lock.notchEnd && g_lock.notchS == g_lock.s && g_lock.notchRing == ring &&
         g_lock.notchMon == MonitorFromWindow(g_lock.hwnd, MONITOR_DEFAULTTOPRIMARY)) {
         SetTimer(g_lock.notch, 1, 15, nullptr);
         return;
@@ -13221,14 +13343,15 @@ void LockFaceIdStart() {
         DestroyWindow(g_lock.notch);
     }
     g_lock.notchS = g_lock.s;
+    g_lock.notchRing = ring;
     g_lock.notchMon = MonitorFromWindow(g_lock.hwnd, MONITOR_DEFAULTTOPRIMARY);
     g_lock.notchAt = g_lock.faceAt;
     g_lock.notchEnd = 0;
-    const int W = (int)std::ceil((kFaceW + 2 * kFaceEar) * g_lock.s);
+    const int W = (int)std::ceil(((ring ? kRingW : kFaceW) + 2 * kFaceEar) * g_lock.s);
     g_lock.notch = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kFaceClass,
         L"Face ID", WS_POPUP, (g_lock.mon.left + g_lock.mon.right - W) / 2, g_lock.mon.top, W,
-        (int)std::ceil(kFaceH * g_lock.s) + 1, nullptr, nullptr, g_hInst, nullptr);
+        (int)std::ceil((ring ? kRingH : kFaceH) * g_lock.s) + 1, nullptr, nullptr, g_hInst, nullptr);
     if (g_lock.notch) {
         FaceNotchPaint(g_lock.notch);
         ShowWindow(g_lock.notch, SW_SHOWNOACTIVATE);
@@ -13253,7 +13376,7 @@ LRESULT CALLBACK FaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             FaceNotchPaint(hwnd);
-            if (g_lock.face != 3 && !g_lock.notchEnd &&
+            if (g_lock.face != 3 && !g_lock.notchEnd && !(g_lock.notchRing && g_lock.face == 1) &&
                 now - std::max(g_lock.notchAt, g_lock.faceAt) > 700) {
                 SetTimer(hwnd, 1, 250, nullptr);  // Nothing moves.
             }
@@ -13275,6 +13398,21 @@ LRESULT CALLBACK FaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+// A whole picture at once: GDI+ puts a large one on the screen strip by strip, which shows.
+void PutPicture(HDC dc, Gdiplus::Bitmap& b, int x, int y) {
+    using namespace Gdiplus;
+    const int w = (int)b.GetWidth(), h = (int)b.GetHeight();
+    const Rect all(0, 0, w, h);
+    BitmapData d{};
+    if (b.LockBits(&all, ImageLockModeRead, PixelFormat32bppPARGB, &d) != Ok) {
+        return;
+    }
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), d.Stride / 4, -h, 1, 32, BI_RGB};
+    SetDIBitsToDevice(dc, x, y, w, h, 0, 0, 0, h, d.Scan0, &bi, DIB_RGB_COLORS);
+    b.UnlockBits(&d);
+}
+
 void LockPaint(HDC dc) {
     using namespace Gdiplus;
     const float s = g_lock.s;
@@ -13293,12 +13431,21 @@ void LockPaint(HDC dc) {
     // Dark clear glass, like the dock.
     SolidBrush dim(Color(205, 8, 8, 14));
     g.FillRectangle(&dim, 0, 0, W, H);
+    if (DeskLocked() && g_bootWnd) {
+        // Only the backdrop under the startup screen: its logo fades before the rest comes.
+        PutPicture(dc, buf, 0, 0);
+        return;
+    }
     const float cy = Hd / 2;
-    // App icon on a glass plate.
+    // App icon on a glass plate; the ring of the desktop's scan takes its place.
     const float d = 96;
-    WGlass(w, Wd / 2 - d / 2 - 14, cy - 150, d + 28, d + 28, 30, Color(38, 255, 255, 255));
+    const bool plate = !(DeskLocked() && g_lock.notch && g_lock.notchRing && !g_lock.notchEnd);
+    if (plate) {
+        WGlass(w, Wd / 2 - d / 2 - 14, cy - 150, d + 28, d + 28, 30, Color(38, 255, 255, 255));
+    }
     auto ic = SpotIcon(g_lock.exe);
-    if (ic && !ic->failed && ic->w > 0) {
+    if (!plate) {
+    } else if (ic && !ic->failed && ic->w > 0) {
         Bitmap ib(ic->w, ic->h, ic->w * 4, PixelFormat32bppPARGB, (BYTE*)ic->px.data());
         g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
         g.DrawImage(&ib, RectF((Wd / 2 - d / 2) * s, (cy - 136) * s, d * s, d * s));
@@ -13306,8 +13453,10 @@ void LockPaint(HDC dc) {
         WGlyph(w, 0xE71D, Wd / 2, cy - 136 + d / 2, 34, kWWhite);
     }
     // Lock badge.
-    WGlass(w, Wd / 2 + d / 2 - 15, cy - 136 + d - 21, 34, 34, 17, Color(235, 16, 17, 21));
-    WGlyph(w, 0xE72E, Wd / 2 + d / 2 + 2, cy - 136 + d - 4, 14, kWWhite);
+    if (plate) {
+        WGlass(w, Wd / 2 + d / 2 - 15, cy - 136 + d - 21, 34, 34, 17, Color(235, 16, 17, 21));
+        WGlyph(w, 0xE72E, Wd / 2 + d / 2 + 2, cy - 136 + d - 4, 14, kWWhite);
+    }
     WText(w, g_lock.name.c_str(), 0, cy - 22, Wd, 34, 20, FontStyleBold, kWWhite, 1);
     std::wstring sub = Tr(L"is locked. Enter the password to open it.",
                           L"terkunci. Masukkan kata sandi untuk membukanya.");
@@ -13388,9 +13537,7 @@ void LockPaint(HDC dc) {
         WText(w, Tr(L"Cancel", L"Batal"), c.X, c.Y, c.Width, c.Height, 11, FontStyleRegular,
               kWDim, 1);
     }
-    Graphics out(dc);
-    out.SetCompositingMode(CompositingModeSourceCopy);
-    out.DrawImage(&buf, 0, 0);
+    PutPicture(dc, buf, 0, 0);
 }
 
 BOOL CALLBACK LockMinimizeEnum(HWND hwnd, LPARAM) {
@@ -13470,6 +13617,7 @@ void LockClose(bool unlocked, bool quit = false) {
         DeskPassed(1);
         DeskUncover();
         DestroyWindow(h);
+        BootChime();
     } else if (unlocked) {
         const ULONGLONG now = GetTickCount64();
         auto& o = g_lock.open[g_lock.key];
@@ -13575,7 +13723,12 @@ void DeskGuard() {
         }
     }
     const UINT f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
-    if (!g_bootWnd) {  // The startup screen lies over it and goes by itself.
+    if (!g_bootWnd) {
+        if (g_lock.faceWait) {
+            g_lock.faceWait = false;
+            LockFaceIdStart();
+            InvalidateRect(g_lock.hwnd, nullptr, FALSE);
+        }
         HWND above = HWND_TOPMOST;
         if (g_lock.notch) {
             SetWindowPos(g_lock.notch, HWND_TOPMOST, 0, 0, 0, 0, f);
@@ -13590,6 +13743,8 @@ void DeskGuard() {
         for (HWND c : g_deskCovers) {
             SetWindowPos(c, HWND_TOPMOST, 0, 0, 0, 0, f);
         }
+    } else {  // Right below it, so that nothing else shows through while it fades.
+        SetWindowPos(g_lock.hwnd, g_bootWnd, 0, 0, 0, 0, f);
     }
     if (GetForegroundWindow() != g_lock.hwnd) {
         LockTakeFocus();
@@ -13702,7 +13857,7 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == kLockFaceTimer && hwnd == g_lock.hwnd) {
                 if (g_lock.face == 3) {
                     // The app opens while the ring still turns.
-                    if (GetTickCount64() - g_lock.faceAt > kFaceUnlock) {
+                    if (GetTickCount64() - g_lock.faceAt > (DeskLocked() ? kRingUnlock : kFaceUnlock)) {
                         KillTimer(hwnd, kLockFaceTimer);
                         g_lock.fails = g_lock.faceNo = 0;
                         LockClose(true);
@@ -13715,6 +13870,10 @@ LRESULT CALLBACK LockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 DWORD code = 0;
                 if (g_lock.faceProc) {
                     GetExitCodeProcess(g_lock.faceProc, &code);
+                }
+                if (code == kFaceKnown && DeskLocked() &&
+                    GetTickCount64() - g_lock.faceAt < kRingScan) {
+                    return 0;  // Known already; the ring fills first.
                 }
                 LockFaceIdStop();
                 g_lock.faceNo += code == 5;
@@ -14130,6 +14289,7 @@ void LockShow(HWND target, std::wstring const& key, std::wstring const& exe, DWO
     g_lock.s = (dpi ? dpi : PrimaryDpi()) / 96.0f;
     g_lock.typed.clear();
     g_lock.wrong = false;
+    g_lock.faceWait = false;
     g_lock.hoverGo = g_lock.hoverCancel = false;
     if (key != kDeskKey) {
         LockCapture(false);
@@ -22441,6 +22601,17 @@ void StopDesktopClock() {
 const wchar_t kBootClass[] = L"WindhawkMacTahoeBoot";
 [[clang::no_destroy]] ModThread g_bootThread;
 std::atomic<HWND> g_bootWnd{nullptr};
+std::atomic<bool> g_bootChime{false};  // The startup sound is still to come.
+
+// The startup sound comes with the desktop: after the startup screen and, when the
+// desktop is locked, after Face ID or the password.
+void BootChime() {
+    const bool locks = FaceTaught() && !g_s.appLockPassword.empty();
+    if (!g_bootWnd && (!locks || DeskPassed()) && g_bootChime.exchange(false) &&
+        !g_s.bootSound.empty()) {
+        PlayLoud(g_s.bootSound, 5000, true);
+    }
+}
 
 struct BootState {
     ULONGLONG start = 0;
@@ -22494,27 +22665,41 @@ float BootCurve(ULONGLONG ms) {
     return std::min(0.93f, 0.86f + (t - 5800) / 60000.0f);
 }
 
-void BootPaint(HWND hwnd, HDC dc) {
+// On the primary monitor, sized from its height like on a MacBook.
+void BootPlace(HWND hwnd, float& mh, float& cx, float& logoTop) {
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(PrimaryMonitor(), &mi);
+    POINT org{0, 0};
+    ClientToScreen(hwnd, &org);
+    mh = (float)(mi.rcMonitor.bottom - mi.rcMonitor.top);
+    cx = (mi.rcMonitor.left + mi.rcMonitor.right) / 2.0f - org.x;
+    logoTop = mi.rcMonitor.top - org.y + mh * 0.5f - mh * 0.088f * 0.78f;
+}
+
+Gdiplus::RectF BootBar(HWND hwnd) {
+    float mh, cx, logoTop;
+    BootPlace(hwnd, mh, cx, logoTop);
+    const float logoH = mh * 0.088f, bw = std::round(logoH * 1.8f);
+    return Gdiplus::RectF(std::round(cx - bw / 2), std::round(logoTop + logoH * 1.8f), bw,
+                          std::max(4.0f, std::round(mh * 0.0042f)));
+}
+
+// Only what changed (rc): the logo stays as it is while the bar moves, so that it runs smoothly.
+void BootPaint(HWND hwnd, HDC dc, RECT const& rc) {
     using namespace Gdiplus;
-    RECT rc;
-    GetClientRect(hwnd, &rc);
-    const int W = rc.right, H = rc.bottom;
-    Bitmap bmp(W, H, PixelFormat32bppPARGB);
+    if (IsRectEmpty(&rc)) {
+        return;
+    }
+    Bitmap bmp(rc.right - rc.left, rc.bottom - rc.top, PixelFormat32bppPARGB);
     {
         Graphics g(&bmp);
+        g.TranslateTransform((float)-rc.left, (float)-rc.top);
         g.Clear(Color(255, 0, 0, 0));
         g.SetSmoothingMode(SmoothingModeAntiAlias8x8);
         g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
-        // On the primary monitor, sized from its height like on a MacBook.
-        MONITORINFO mi{sizeof(mi)};
-        GetMonitorInfoW(PrimaryMonitor(), &mi);
-        POINT org{0, 0};
-        ClientToScreen(hwnd, &org);
-        const float mx = (float)(mi.rcMonitor.left - org.x), my = (float)(mi.rcMonitor.top - org.y);
-        const float mw = (float)(mi.rcMonitor.right - mi.rcMonitor.left),
-                    mh = (float)(mi.rcMonitor.bottom - mi.rcMonitor.top);
+        float mh, cx, logoTop;
+        BootPlace(hwnd, mh, cx, logoTop);
         const float logoH = mh * 0.088f, aw = logoH / 1.12f;
-        const float cx = mx + mw / 2, logoTop = my + mh * 0.5f - logoH * 0.78f;
         // Logo fades in during the first moment.
         ULONGLONG ms = GetTickCount64() - g_boot.start;
         const BYTE la = 255;  // Shown at once, like a Mac.
@@ -22524,8 +22709,8 @@ void BootPaint(HWND hwnd, HDC dc) {
         g.FillPath(&white, &body);
         g.FillPath(&white, &leaf);
         // Progress bar: thin, rounded, dark track and white fill.
-        const float bw = std::round(logoH * 1.8f), bh = std::max(4.0f, std::round(mh * 0.0042f));
-        const float bx = std::round(cx - bw / 2), by = std::round(logoTop + logoH * 1.8f);
+        const RectF bar = BootBar(hwnd);
+        const float bw = bar.Width, bh = bar.Height, bx = bar.X, by = bar.Y;
         if (ms > 700) {
             const BYTE ba = 255;
             GraphicsPath track;
@@ -22541,8 +22726,7 @@ void BootPaint(HWND hwnd, HDC dc) {
             }
         }
     }
-    Graphics out(dc);
-    out.DrawImage(&bmp, 0, 0, W, H);
+    PutPicture(dc, bmp, rc.left, rc.top);
 }
 
 // True once the user's desktop is what's on screen: while Windows still
@@ -22567,7 +22751,7 @@ LRESULT CALLBACK BootWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
-            BootPaint(hwnd, dc);
+            BootPaint(hwnd, dc, ps.rcPaint);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -22590,9 +22774,7 @@ LRESULT CALLBACK BootWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (UserDesktopShown()) {
                     g_boot.seen = true;
                     g_boot.start = now;
-                    if (!g_s.bootSound.empty()) {
-                        PlayLoud(g_s.bootSound, 5000, true);  // With the logo.
-                    }
+                    g_bootChime = true;
                 } else if (now - g_boot.created > 60000) {
                     DestroyWindow(hwnd);
                     return 0;
@@ -22633,7 +22815,9 @@ LRESULT CALLBACK BootWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                              SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
-            InvalidateRect(hwnd, nullptr, FALSE);
+            const auto b = BootBar(hwnd);
+            const RECT bar{(int)b.X - 2, (int)b.Y - 2, (int)b.GetRight() + 3, (int)b.GetBottom() + 3};
+            InvalidateRect(hwnd, &bar, FALSE);
             return 0;
         }
         case WM_CLOSE:
@@ -22641,6 +22825,7 @@ LRESULT CALLBACK BootWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_DESTROY:
             g_bootWnd = nullptr;
+            BootChime();
             PostQuitMessage(0);
             return 0;
     }
