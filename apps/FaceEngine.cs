@@ -9,7 +9,7 @@ using Windows.AI.MachineLearning;
 // Points are in pixels of the picture: the eye at the left of the picture, the other eye, nose, the two mouth corners.
 class Face
 {
-    public double X, Y, W, H, Score; public double[] P = new double[10];
+    public double X, Y, W, H, Score, Light = .5; public double[] P = new double[10];
     // Where the head looks, from -1 to 1: left to right as the picture shows it, and up to down.
     public double Turn { get { double a = P[4] - P[0], b = P[2] - P[4]; return Math.Max(-1, Math.Min(1, (a - b) / Math.Max(1, a + b))); } }
     public double Nod { get { double e = (P[1] + P[3]) / 2, m = (P[7] + P[9]) / 2; return Math.Max(-1, Math.Min(1, ((P[5] - e) / Math.Max(1, m - e) - .53) * 2.5)); } }
@@ -65,10 +65,11 @@ class FaceEngine
         }
         var r = Run(know, new long[] { 1, 3, M, M }, t).Values.First(); return One(r);
     }
-    // How light the middle of the picture is, where the face should be, from 0 to 1.
-    public static double Middle(byte[] px, int w, int h)
+    // How light the face is, from 0 to 1; without one, the middle of the picture, where it should be.
+    public static double Middle(byte[] px, int w, int h, Face f = null)
     {
-        double sum = 0; int n = 0; for (int y = h / 5; y < h * 4 / 5; y += 6) for (int x = w * 3 / 10; x < w * 7 / 10; x += 6) { int i = (y * w + x) * 4; sum += px[i] * .11 + px[i + 1] * .59 + px[i + 2] * .3; n++; } return sum / Math.Max(1, n) / 255;
+        int x0 = w * 3 / 10, x1 = w * 7 / 10, y0 = h / 5, y1 = h * 4 / 5; if (f != null) { x0 = Math.Max(0, (int)(f.X + f.W * .2)); x1 = Math.Min(w, (int)(f.X + f.W * .8)); y0 = Math.Max(0, (int)(f.Y + f.H * .2)); y1 = Math.Min(h, (int)(f.Y + f.H * .85)); }
+        double sum = 0; int n = 0; for (int y = y0; y < y1; y += 6) for (int x = x0; x < x1; x += 6) { int i = (y * w + x) * 4; sum += px[i] * .11 + px[i + 1] * .59 + px[i + 2] * .3; n++; } return sum / Math.Max(1, n) / 255;
     }
     // Local contrast: each part of the picture gets the light it needs, as in CLAHE.
     public static void Even(byte[] px, int w, int h, double clip = 4)

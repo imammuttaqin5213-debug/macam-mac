@@ -68,7 +68,7 @@ class Cam : IDisposable
     public Cam(string id, int gap, Action<byte[], int, int> each)
     {
         // The chosen camera opens at once; the list, which takes a while, is asked for only when it doesn't.
-        this.gap = gap; got = each; Exception why = null; if (id != "") try { cap = Begin(id, MediaCaptureSharingMode.ExclusiveControl); } catch (Exception) { cap = null; }
+        Seen = null; this.gap = gap; got = each; Exception why = null; if (id != "") try { cap = Begin(id, MediaCaptureSharingMode.ExclusiveControl); } catch (Exception) { cap = null; }
         if (cap == null) { var l = All(); if (l.Count == 0) throw new InvalidOperationException("No camera was found."); if (l.All(x => x.Key != id)) id = l[0].Key; foreach (var m in new[] { MediaCaptureSharingMode.ExclusiveControl, MediaCaptureSharingMode.SharedReadOnly }) try { cap = Begin(id, m); why = null; break; } catch (Exception e) { why = e; } }
         if (why != null) throw why; var s = cap.FrameSources.Values.FirstOrDefault(x => x.Info.SourceKind == MediaFrameSourceKind.Color && x.Info.MediaStreamType == Windows.Media.Capture.MediaStreamType.VideoPreview) ?? cap.FrameSources.Values.FirstOrDefault(x => x.Info.SourceKind == MediaFrameSourceKind.Color); if (s == null) { cap.Dispose(); throw new InvalidOperationException("No color camera was found."); }
         reader = Files.Wait(cap.CreateFrameReaderAsync(s, Windows.Media.MediaProperties.MediaEncodingSubtypes.Bgra8)); reader.FrameArrived += Arrived; var st = Files.Wait(reader.StartAsync()); if (st != MediaFrameReaderStartStatus.Success) { Dispose(); throw new InvalidOperationException("The camera did not start (" + st + ")."); }
@@ -87,25 +87,28 @@ class Cam : IDisposable
             {
                 var sb = f == null || f.VideoMediaFrame == null ? null : f.VideoMediaFrame.SoftwareBitmap; if (sb == null) return; byte[] px; int w, h;
                 using (var b = Windows.Graphics.Imaging.SoftwareBitmap.Convert(sb, Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Ignore)) { w = b.PixelWidth; h = b.PixelHeight; var buf = new Windows.Storage.Streams.Buffer((uint)(w * h * 4)); b.CopyToBuffer(buf); px = new byte[buf.Length]; using (var dr = Windows.Storage.Streams.DataReader.FromBuffer(buf)) dr.ReadBytes(px); }
-                var mid = FaceEngine.Middle(px, w, h); Dark = !double.IsNaN(up) || mid < .35; Light(mid); got(Dark ? Clear(px, w, h) : px, w, h);
+                var mid = Lit = FaceEngine.Middle(px, w, h, Seen); Dark = !double.IsNaN(up) || mid < .35; Light(mid); got(Dark ? Clear(px, w, h) : px, w, h);
             }
         }
         catch (Exception e) { if (!over) App.Log(e); } finally { System.Threading.Monitor.Exit(one); }
     }
-    // The camera sets its light by the whole picture, so a lamp behind makes the face dark. Then it gets a longer exposure, until it's let go:
+    // The face found last: the light is measured on it, not on what is behind it.
+    static volatile Face Seen; static double Lit;
+    public static Face See(Face f) { Seen = f; if (f != null) f.Light = Lit; return f; }
+    // The camera sets its light by the whole picture, so a lamp or window behind makes the face dark. Then it gets another exposure, until it's let go:
     // the settings belong to the camera, and other apps would find them changed.
     double up = double.NaN, back; int age; readonly object knobs = new object(); volatile bool busy, dark;
     const string Key = @"HKCU\Software\MacamMac";
     void Light(double mid, bool now = false)
     {
-        if (busy || (++age < 3 && !now) || (double.IsNaN(up) ? mid >= .3 : mid <= .65 && mid >= .2)) return; busy = true; System.Threading.ThreadPool.QueueUserWorkItem(x => { try { Turn(mid < .2); } catch (Exception e) { App.Log(e); } age = 0; busy = false; });   // Not on the camera's own thread: that one would wait for itself.
+        if (busy || (++age < 3 && !now) || (double.IsNaN(up) ? mid >= .28 && mid <= .85 : mid <= .65 && mid >= .2)) return; busy = true; System.Threading.ThreadPool.QueueUserWorkItem(x => { try { Turn(mid); } catch (Exception e) { App.Log(e); } age = 0; busy = false; });   // Not on the camera's own thread: that one would wait for itself.
     }
-    void Turn(bool more)
+    void Turn(double mid)
     {
         lock (knobs)
         {
             if (dark) return; var v = cap.VideoDeviceController.Exposure; var q = v.Capabilities; if (!q.Supported || !q.AutoModeSupported) return;
-            if (double.IsNaN(up)) { var b = cap.VideoDeviceController.BacklightCompensation; if (b.Capabilities.Supported && b.TryGetValue(out back)) b.TrySetValue(b.Capabilities.Max); up = Math.Min(q.Max, q.Default + 3 * q.Step); v.TrySetAuto(false); } else if (more) { if (up >= Math.Min(q.Max, q.Default + 5 * q.Step)) return; up += q.Step; } else if (up > q.Default - 3 * q.Step) up -= q.Step; else return; v.TrySetValue(up);
+            if (double.IsNaN(up)) { var b = cap.VideoDeviceController.BacklightCompensation; if (b.Capabilities.Supported && b.TryGetValue(out back)) b.TrySetValue(b.Capabilities.Max); up = Math.Min(q.Max, q.Default + (mid > .85 ? -1 : mid < .2 ? 3 : 2) * q.Step); v.TrySetAuto(false); } else if (mid < .2) { if (up >= Math.Min(q.Max, q.Default + 5 * q.Step)) return; up += q.Step; } else if (up > q.Default - 3 * q.Step) up -= q.Step; else return; v.TrySetValue(up);
         }
     }
     // Gives the camera its own light back; nothing changes it after that.
@@ -135,12 +138,12 @@ static class Unlock
         try
         {
             if (show) held = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(@"Local\MacamFacePic" + System.Diagnostics.Process.GetCurrentProcess().Id, Side * Side * 4); var pic = show ? held.CreateViewAccessor() : null;
-            var l = Faces.Load(); if (l.Count == 0) return 2; var j = new Judge(l); int said = 0; var done = new System.Threading.ManualResetEvent(false); var stop = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, @"Local\MacamFaceStop" + System.Diagnostics.Process.GetCurrentProcess().Id);
+            var l = Faces.Load(); if (l.Count == 0) return 2; var j = new Judge(l, show ? 8 : Judge.Join); int said = 0; var done = new System.Threading.ManualResetEvent(false); var stop = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, @"Local\MacamFaceStop" + System.Diagnostics.Process.GetCurrentProcess().Id);
             // The models load while the camera opens.
             var ready = System.Threading.Tasks.Task.Run(() => { var e = new FaceEngine(Faces.Models); e.Warm(); return e; });
             using (var cam = new Cam(Faces.Camera, 40, (px, w, h) =>
             {
-                if (pic != null) Small(px, w, h, pic); if (ready.IsFaulted) { done.Set(); return; } if (!ready.IsCompleted) return; var e = ready.Result; if (said != 0) return; var f = e.Find(px, w, h); said = j.Next(f, () => e.Know(px, w, h, f)); if (said != 0) done.Set();
+                if (pic != null) Small(px, w, h, pic); if (ready.IsFaulted) { done.Set(); return; } if (!ready.IsCompleted) return; var e = ready.Result; if (said != 0) return; var f = Cam.See(e.Find(px, w, h)); said = j.Next(f, () => e.Know(px, w, h, f)); if (said != 0) done.Set();
             })) {
                 // Out at once: closing the camera takes almost a second, and it closes with the program anyway.
                 int code = System.Threading.WaitHandle.WaitAny(new System.Threading.WaitHandle[] { done, stop }, 20000) != 0 ? 3 : ready.IsFaulted ? 4 : said > 0 ? Open : Other; cam.Unlight(); try { File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mac-face.log"), DateTime.Now.ToString("HH:mm:ss") + " code " + code + ": " + j + (Cam.Dark ? ", dark" : "") + ", ms " + (int)(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds); } catch (IOException) { } Environment.Exit(code); return code;
@@ -154,15 +157,16 @@ static class Unlock
 class Judge
 {
     // Pictures joined to one (the more, the clearer in the dark), and how many of those may be a stranger's before it's over.
-    public const int Join = 5, Most = 10, Tries = 20; readonly List<Known> known; readonly List<float[]> last = new List<float[]>(); int strange, all, none, bad; double top; public double Like;
-    public Judge(List<Known> l) { known = l; }
+    public const int Join = 5, Most = 10, Tries = 20; readonly List<Known> known; readonly List<float[]> last = new List<float[]>(); int strange, all, none, bad; double top; public double Like; readonly int need;
+    // `need`: pictures to join. The ring of the desktop takes three seconds anyway, so there it can be more.
+    public Judge(List<Known> l, int need = Join) { known = l; this.need = need; }
     // Numbers only, to see why somebody wasn't let in.
     public override string ToString() { return "pictures " + all + ", without a face " + none + ", turned or unclear " + bad + ", not alike " + strange + ", most alike " + top.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture); }
-    public static bool Good(Face f) { return f != null && f.Score >= .7 && f.W >= 70 && Math.Abs(f.Turn) < .45; }
+    public static bool Good(Face f) { return f != null && f.Score >= .7 && f.W >= 70 && Math.Abs(f.Turn) < .45 && f.Light >= .04 && f.Light <= .95; }
     // 1: known; -1: somebody else; 0: not sure yet. Pictures without a clear face don't count, but after them it begins anew: somebody else may have come.
     public int Next(Face f, Func<float[]> know)
     {
-        all++; if (f == null) { none++; last.Clear(); return 0; } if (!Good(f)) { bad++; return 0; } last.Add(know()); if (last.Count > Most) last.RemoveAt(0); if (last.Count < Join) return 0;
+        all++; if (f == null) { none++; last.Clear(); return 0; } if (!Good(f)) { bad++; return 0; } last.Add(know()); if (last.Count > Most) last.RemoveAt(0); if (last.Count < need) return 0;
         // Nearly every picture has to agree by itself too: a few good ones can't carry a stranger's.
         Like = Faces.Best(known, FaceEngine.Mean(last)); top = Math.Max(top, Like); if (Like >= FaceEngine.Same && last.Count(x => Faces.Best(known, x) >= FaceEngine.Same - .2) >= last.Count * .8) return 1; return ++strange >= Tries ? -1 : 0;
     }
@@ -296,7 +300,7 @@ class FaceWin : MacWin
         // The camera's light: green while it looks.
         v.Children.Add(ring); say = T(learn.Say, 12.5, true, Brushes.White); say.HorizontalAlignment = HorizontalAlignment.Center; say.TextAlignment = TextAlignment.Center; say.Margin = new Thickness(20, 14, 20, 0); AutomationProperties.SetLiveSetting(say, AutomationLiveSetting.Polite); v.Children.Add(say); s.Children.Add(v); s.Children.Add(cross); s.Children.Add(new Ellipse { Width = 5, Height = 5, Fill = U.B(0x32D74B), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -22, 0, 0) });
         Put(s, Scan_); int t = turn; if (App.Testing) return;
-        U.Async(() => { if (engine == null) { engine = new FaceEngine(Faces.Models); engine.Warm(); } var l = learn; return new Cam(Faces.Camera, 30, (px, w, h) => { var f = engine.Find(px, w, h); l.Feed(f, w, h, () => engine.Know(px, w, h, f), DateTime.Now); var said = l.Say; var end = l.Done; int at = l.Facing; Dispatcher.BeginInvoke((Action)(() => { if (t == turn) Paint(px, w, h, at, said, end); }), DispatcherPriority.Render); }); },
+        U.Async(() => { if (engine == null) { engine = new FaceEngine(Faces.Models); engine.Warm(); } var l = learn; return new Cam(Faces.Camera, 30, (px, w, h) => { var f = Cam.See(engine.Find(px, w, h)); l.Feed(f, w, h, () => engine.Know(px, w, h, f), DateTime.Now); var said = l.Say; var end = l.Done; int at = l.Facing; Dispatcher.BeginInvoke((Action)(() => { if (t == turn) Paint(px, w, h, at, said, end); }), DispatcherPriority.Render); }); },
             c => { if (t == turn) cam = c; else c.Dispose(); }, e => { if (t == turn) say.Text = "The camera can't be used: " + e.Message; });
     }
     // The picture is a mirror, so the person's left is at the left; the ring turns blue where the head has been, and shows lightly where it is.
@@ -372,6 +376,9 @@ class FaceWin : MacWin
         var kin = new float[512]; kin[0] = (float)(FaceEngine.Same - .05); kin[1] = (float)Math.Sqrt(1 - kin[0] * kin[0]); var three = new List<Known> { new Known { Name = "A", Looks = { me, me, me, me } } }; var odd = new List<Known> { new Known { Name = "A", Looks = { me, me, me, me, you } } };
         K.Must(ask(three, i => me, 99).SequenceEqual(new[] { 1, Judge.Join }) && ask(three, i => you, 99)[0] == -1 && ask(three, i => kin, 99).SequenceEqual(new[] { -1, Judge.Join + Judge.Tries - 1 }) && ask(odd, i => you, 99)[0] == -1 && ask(three, i => i % 3 == 0 ? me : you, 99)[0] == -1, "who may come in");
         var far = at(.7, 0); far.Score = .9; var small = at(0, 0); small.Score = .9; small.W = 40; K.Must(!Judge.Good(far) && !Judge.Good(small) && !Judge.Good(null), "a face that can't be told");
+        // A window behind: the light is measured on the face. Too dark or too bright a face tells nothing, and the desktop wants more pictures.
+        var room = new byte[640 * 480 * 4]; for (int i = 0; i < room.Length; i++) { int x = i / 4 % 640, y = i / 4 / 640; room[i] = (byte)(x > 220 && x < 420 && y > 140 && y < 360 ? 20 : 250); } K.Must(FaceEngine.Middle(room, 640, 480) > .2 && FaceEngine.Middle(room, 640, 480, at(0, 0)) < .1, "light on the face"); var lit_ = at(0, 0); lit_.Score = .9; K.Must(Judge.Good(lit_), "a clear face"); lit_.Light = .02; K.Must(!Judge.Good(lit_), "a black face"); lit_.Light = .97; K.Must(!Judge.Good(lit_), "a white face");
+        var desk = new Judge(three, 8); lit_.Light = .5; int took = 0; while (took++ < 50 && desk.Next(lit_, () => me) == 0) { } K.Must(took == 8, "pictures for the desktop");
         var kn = new List<Known> { new Known { Name = "A\tb", Looks = { me, me, me, me } }, new Known { Name = "old", Looks = { new float[128] } } }; Faces.Save(kn); var re = Faces.Load(); K.Must(re.Count == 1 && re[0].Name == "A b" && re[0].Looks.Count == 4 && Faces.Best(re, me) > .99 && Faces.Best(re, you) == 0 && !Encoding.UTF8.GetString(File.ReadAllBytes(Store.File(Faces.File_))).Contains("A b"), "kept encrypted"); Faces.Save(new List<Known>()); K.Must(!File.Exists(Store.File(Faces.File_)) && Faces.Load().Count == 0, "removed for good");
         K.Must(File.Exists(System.IO.Path.Combine(Faces.Models, "yunet.onnx")), "models"); var en = new FaceEngine(Faces.Models); K.Must(en.Find(new byte[640 * 480 * 4], 640, 480) == null, "a face in the dark"); K.Must(Math.Abs(en.Know(new byte[640 * 480 * 4], 640, 480, at(0, 0)).Sum(z => z * z) - 1) < .01, "face numbers");
 Setup(); App.Shot(dir + "/face-start.png"); Choose(); App.Shot(dir + "/face-camera.png"); Scan(); App.Shot(dir + "/face-ready.png"); learn = l; Array.Clear(l.Lit, 3, 5); var px = new byte[640 * 480 * 4]; for (int i = 0; i < px.Length; i++) px[i] = (byte)(i / 4 % 640 / 40 * 14); Paint(px, 640, 480, 6, "Turn your head to the top right", false); App.Shot(dir + "/face-scan.png"); Paint(px, 640, 480, 6, "", true); App.Shot(dir + "/face-captured.png");
