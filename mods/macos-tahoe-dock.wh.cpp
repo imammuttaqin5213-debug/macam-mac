@@ -680,7 +680,8 @@ bool GlassLight(bool) {
     if (g_widgetStyle == 1 || g_widgetStyle == 2) {
         return false;  // Dark, and Clear: white on glass, as in Apple's Control Center.
     }
-    return g_macStyle == 3 || g_widgetLight;  // Leopard was always light.
+    // Default keeps its dark glass in Light mode too: only Tinted follows it. Leopard was always light.
+    return g_macStyle == 3 || (g_widgetStyle == 3 && g_widgetLight);
 }
 GlassTone GlassPalette(bool light, bool over) {
     if (g_widgetStyle == 3) {
@@ -1057,7 +1058,7 @@ bool GlassIsLight() {
         if (g_macStyle == 3 && g_widgetStyle != 1 && g_widgetStyle != 2) {
             return true;  // Leopard's shelf is light glass.
         }
-        return g_wallSeen ? GlassLight(false) : IsLightTheme();  // The widgets know once they run.
+        return g_wallSeen ? GlassLight(false) : g_widgetStyle == 3 && IsLightTheme();  // The widgets know once they run.
     }
     return g_s.glassColor == 1 || (g_s.glassColor == 2 && IsLightTheme()) || (g_macStyle == 3 && g_widgetStyle != 1);
 }

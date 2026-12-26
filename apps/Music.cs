@@ -200,9 +200,11 @@ class MusicWin : MacWin
     FrameworkElement Watch(FrameworkElement sv) { sv.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((o, e) => { if (e.OriginalSource == sv && waits.Count > 0) Near(); })); return sv; }
     // An album or a playlist colors the whole window after its picture, as on macOS.
     static readonly string[] Painted = { "Text", "Text2", "Line", "Edge", "Ctl", "Sel", "SelText", "Accent", "Caps", "Press", "Track" };
+    Color? tint; protected override void Themed() { if (tint != null) Paint_(tint); }
     void Paint_(Color? c)
     {
-        foreach (var k in Painted) page.Resources.Remove(k); Resources.Remove("SideBg"); if (c == null) return; Resources["SideBg"] = new SolidColorBrush(Dress(page.Resources, paper, c.Value));
+        tint = c;
+        foreach (var k in Painted) page.Resources.Remove(k); Resources.Remove("SideBg"); if (c == null) return; var side_ = Dress(page.Resources, paper, c.Value); if (!IsLight) side_ = ((SolidColorBrush)paper.Background).Color; side_.A = U.Film; Resources["SideBg"] = new SolidColorBrush(side_);
     }
     static Color Dress(ResourceDictionary to, Border back, Color x)
     {

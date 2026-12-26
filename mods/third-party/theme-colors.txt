@@ -25,7 +25,7 @@ std::vector<std::wstring> MacConstants() {
     const int model = std::min<int>(look >> 4 & 15, 3);   // Golden Gate, Tahoe, Sequoia, Leopard.
     const bool bright = look & 0x100;
     const bool light =
-        style != 1 && style != 2 && (model == 3 || (look & 0x1000));
+        style != 1 && style != 2 && (model == 3 || (style == 3 && (look & 0x1000)));
     const bool old = model >= 2;
     PCWSTR tint = style == 3   ? (light ? L"BED6E4EC" : L"B0345262")
                   : style == 2 ? (bright ? L"5C182028" : L"10FFFFFF")
@@ -34,9 +34,9 @@ std::vector<std::wstring> MacConstants() {
                   : light ? (model == 2   ? L"A8F6F7FA"
                              : model == 1 ? L"84F6F7FA"
                                           : L"96F6F7FA")
-                  : model == 0 ? L"761C1A20"
+                  : model == 0 ? L"AA1C1A20"
                   : model == 2 ? L"AC28282C"
-                               : L"480C121E";
+                               : L"AF08080E";
     auto rim = [](PCWSTR a, PCWSTR b, PCWSTR from, PCWSTR to, PCWSTR c) {
         std::wstring s =
             L"<LinearGradientBrush StartPoint=\"0,0\" EndPoint=\"0,1\">";

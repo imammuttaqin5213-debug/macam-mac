@@ -101,7 +101,7 @@ class MacWin : Window
     protected readonly Border Frame;
     protected bool Fixed;                          // Its size can't be changed.
     readonly bool one;                             // One pane instead of a side and a page.
-    readonly double sideW; readonly Border left, rim; readonly Border wall = new Border();
+    readonly double sideW; readonly Border left, rim; readonly System.Windows.Shapes.Path back = new System.Windows.Shapes.Path();
     readonly Grid root = new Grid(), sheet = new Grid { Visibility = Visibility.Collapsed }; protected bool Asking { get { return sheet.Visibility == Visibility.Visible; } }
     protected DockPanel topRow; bool sideOff; double shift;
     bool light; Rect? unzoomed; Action onCancel;
@@ -123,11 +123,11 @@ class MacWin : Window
         var ico = System.IO.Path.Combine(App.Dir, "icons", icon); if (File.Exists(ico)) Icon = BitmapFrame.Create(new Uri(ico));
 
         var all = new CornerRadius(14); var lr = new CornerRadius(14, 0, 0, 14);
-        Frame = U.Dyn(new Border { Margin = new Thickness(Edge), CornerRadius = all }, Border.BackgroundProperty, "WinTop");
+        Frame = new Border { Margin = new Thickness(Edge), CornerRadius = all }; U.Dyn(back, Shape.FillProperty, "WinTop");
         rim = U.Dyn(new Border { Margin = new Thickness(Edge), CornerRadius = all, BorderThickness = new Thickness(1), IsHitTestVisible = false }, Border.BorderBrushProperty, "Edge");
         var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = one ? new GridLength(1, GridUnitType.Star) : new GridLength(sideW = side) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = one ? new GridLength(0) : new GridLength(1, GridUnitType.Star) }); Frame.Child = g;
-        wall.CornerRadius = lr; g.Children.Add(wall); left = U.Dyn(new Border { CornerRadius = lr, BorderThickness = new Thickness(0, 0, 1, 0), Child = LeftSide }, Border.BackgroundProperty, "SideBg"); U.Dyn(left, Border.BorderBrushProperty, "Line"); g.Children.Add(left);
-        Grid.SetColumn(RightSide, 1); g.Children.Add(RightSide); g.SizeChanged += (s, e) => Round();
+        Grid.SetColumnSpan(back, 2); g.Children.Add(back); left = U.Dyn(new Border { CornerRadius = lr, BorderThickness = new Thickness(0, 0, 1, 0), Child = LeftSide }, Border.BackgroundProperty, "SideBg"); U.Dyn(left, Border.BorderBrushProperty, "Line"); g.Children.Add(left);
+        Grid.SetColumn(RightSide, 1); g.Children.Add(RightSide); g.SizeChanged += (s, e) => Round(); left.SizeChanged += (s, e) => Hole();
 
         var lights = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(15, 16, 0, 0), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         // On the left, in the order of a Mac: close, minimize, zoom.
@@ -156,7 +156,6 @@ class MacWin : Window
         if (stay) Closing += (s, e) => { var r = unzoomed ?? (WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds); if (moved != null && r.TopLeft == moved.Value) r.Location = meant; if (stay && !r.IsEmpty) Reg.Set(Spots, title, string.Join(",", new[] { r.Left, r.Top, r.Width, r.Height }.Select(v => ((int)v).ToString()))); };
         // When the genie opens the window (it's cloaked meanwhile) it takes a picture of it: the page must be all there by then, not half faded in.
         if (Alive) root.Opacity = 0; ContentRendered += (s, e) => { var hw = new WindowInteropHelper(this).Handle; int cloaked; root.Opacity = 1; if (DwmGetWindowAttribute(hw, 14, out cloaked, 4) != 0 || cloaked == 0) Appear(root, .94, 220); Dispatcher.BeginInvoke((Action)(() => SetPropW(hw, "MacamMacReady", (IntPtr)1)), DispatcherPriority.ContextIdle); };
-        LocationChanged += (s, e) => PlaceWall(); SizeChanged += (s, e) => PlaceWall();
         SystemEvents.UserPreferenceChanged += Pref; Closed += (s, e) => SystemEvents.UserPreferenceChanged -= Pref; if (!App.Testing) Heed();
     }
 
@@ -224,30 +223,17 @@ class MacWin : Window
     }
     static void Slide(FrameworkElement x, double from) { if (!Alive) return; var t = new TranslateTransform(); x.RenderTransform = t; t.BeginAnimation(TranslateTransform.XProperty, Run(from, 0, 240)); }
 
-    // ---- The wallpaper shining through the left side ----
-    ImageBrush wallBrush;
-    static BitmapSource blur; static string blurOf;
-    void LoadWall()
+    // ---- What is behind the window shows through the left side ----
+    // The window's own color leaves the sidebar out, so only the sidebar's film (SideBg) is over what is really there.
+    void Hole()
     {
-        wallBrush = null; wall.Background = null; int look = Model(); if (light || look == 0 || look == 3 || Reg.Int(Pers, "EnableTransparency", 1) == 0) return;
-        // Blurred once for each wallpaper, so that light and dark change at once.
-        var file = global::Win.WallFile; var key = file + "|" + (File.Exists(file) ? File.GetLastWriteTimeUtc(file).Ticks : 0); if (key == blurOf && blur != null) { wall.Background = wallBrush = new ImageBrush(blur) { Stretch = Stretch.Fill, TileMode = TileMode.FlipXY }; PlaceWall(); return; }
-        var pic = global::Win.Thumb(file, 240); if (pic == null) return;
-        double w = 480, h = Math.Round(480 * SystemParameters.PrimaryScreenHeight / SystemParameters.PrimaryScreenWidth);
-        var r = new Rectangle { Width = w + 120, Height = h + 120, Fill = new ImageBrush(pic) { Stretch = Stretch.UniformToFill }, Effect = new BlurEffect { Radius = 34 }, Margin = new Thickness(-60) };
-        var c = new Grid { Width = w, Height = h, ClipToBounds = true }; c.Children.Add(r); c.Measure(new Size(w, h)); c.Arrange(new Rect(0, 0, w, h));
-        var b = new RenderTargetBitmap((int)w, (int)h, 96, 96, PixelFormats.Pbgra32); b.Render(c); b.Freeze(); blur = b; blurOf = key;
-        wall.Background = wallBrush = new ImageBrush(b) { Stretch = Stretch.Fill, TileMode = TileMode.FlipXY }; PlaceWall();
+        var g = (Grid)Frame.Child; double r = Frame.CornerRadius.TopLeft; var all = new RectangleGeometry(new Rect(0, 0, g.ActualWidth, g.ActualHeight), r, r); var m = left.Margin.Left; double w = left.ActualWidth, h = left.ActualHeight;
+        if (one || plain || sideOff || U.Look == 3 || w < 3 || h < 3) { back.Data = all; return; }
+        // It ends one point inside the edge line, or it shows as a dark outline.
+        double c = left.CornerRadius.TopRight; back.Data = new CombinedGeometry(GeometryCombineMode.Exclude, all, m > 0 ? new RectangleGeometry(new Rect(m + 1, m + 1, w - 2, h - 2), c - 1, c - 1) : new RectangleGeometry(new Rect(0, 0, w - 1, h)));
     }
     // What reaches the corner of the window is cut round with it.
-    void Round() { var g = (Grid)Frame.Child; double r = Frame.CornerRadius.TopLeft; g.Clip = new RectangleGeometry(new Rect(0, 0, g.ActualWidth, g.ActualHeight), r, r); Inset(); }
-    void PlaceWall()
-    {
-        if (wallBrush == null || wall.ActualWidth < 1) return; double W = SystemParameters.PrimaryScreenWidth, H = SystemParameters.PrimaryScreenHeight;
-        double w = Math.Min(1, wall.ActualWidth / W), h = Math.Min(1, wall.ActualHeight / H);
-        wallBrush.Viewbox = new Rect(Math.Max(0, Math.Min(1 - w, ((App.Testing ? 200 : Left) + Edge) / W)), Math.Max(0, Math.Min(1 - h, (Top + Edge) / H)), w, h);
-    }
-
+    void Round() { var g = (Grid)Frame.Child; double r = Frame.CornerRadius.TopLeft; g.Clip = new RectangleGeometry(new Rect(0, 0, g.ActualWidth, g.ActualHeight), r, r); Hole(); Inset(); }
     // Light or dark as chosen in Control Center or in System Settings > Appearance; or, when that is on there, as in the pictures of the real apps.
     public static bool Want() { var t = App.Testing ? Environment.GetEnvironmentVariable("MACAM_LIGHT") : null; if (t != null) return t == "1"; return Reg.Int(@"HKCU\Software\MacamMac", "refLook", 0) != 0 ? !U.RefDark : Reg.Int(Pers, "AppsUseLightTheme", 0) != 0; }
     void Pref(object s, UserPreferenceChangedEventArgs e) { Dispatcher.BeginInvoke((Action)(() => { var l = Want(); if (l != light || e.Category == UserPreferenceCategory.Desktop) Theme(l); })); }
@@ -256,12 +242,13 @@ class MacWin : Window
     public void Theme(bool l)
     {
         int look = Model(); bool bar = look == 3 && !U.RefDark; if (bar) l = true;   // Leopard was always light.
-        light = l; U.Theme(l, U.Own != 0 ? U.Own : (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), Reg.Int(Pers, "EnableTransparency", 1) != 0, look);
+        light = l; U.Theme(l, U.Own != 0 ? U.Own : (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), look);
         double r = new[] { 16.0, 26, 10, 5 }[look]; bool island = look == 1 && !one; if (!plain) U.Dyn(left, Border.BackgroundProperty, look == 3 ? "SideTop" : "SideBg"); Frame.CornerRadius = rim.CornerRadius = new CornerRadius(r); Round(); topRow.MinHeight = bar && !black ? 58 : 0;   // Leopard: the list starts below the title bar.
-        // The wallpaper ends one point inside the edge line, or it shows through as a dark outline.
         if (!one) ((Grid)Frame.Child).ColumnDefinitions[0].Width = new GridLength(sideOff ? 0 : sideW + (island ? 14 : 0));
-        left.CornerRadius = wall.CornerRadius = island ? new CornerRadius(19) : one ? new CornerRadius(r) : new CornerRadius(r, 0, 0, r); left.Margin = wall.Margin = new Thickness(island ? 7 : 0); left.BorderThickness = island ? new Thickness(1) : new Thickness(0, 0, one ? 0 : 1, 0); if (island) wall.Margin = new Thickness(8);
-        LoadWall(); Redraw(this); Themed();
+        left.CornerRadius = island ? new CornerRadius(19) : one ? new CornerRadius(r) : new CornerRadius(r, 0, 0, r); left.Margin = new Thickness(island ? 7 : 0); left.BorderThickness = island ? new Thickness(1) : new Thickness(0, 0, one ? 0 : 1, 0); Hole();
+        // Small gray words need more contrast there: any color can be behind them.
+        if (one || plain || look == 3) left.Resources.Remove("Text2"); else left.Resources["Text2"] = U.B(l ? 0x4A4A4Fu : 0xD0D0D5u);
+        Redraw(this); Themed();
     }
     // What our own controls paint by hand is painted again.
     static void Redraw(DependencyObject o) { var e = o as UIElement; if (e != null && e.GetType().Assembly == typeof(MacWin).Assembly) e.InvalidateVisual(); for (int i = 0, n = VisualTreeHelper.GetChildrenCount(o); i < n; i++) Redraw(VisualTreeHelper.GetChild(o, i)); }
@@ -316,8 +303,8 @@ class MacWin : Window
         sideOff = !sideOff; var g = (Grid)Frame.Child; var m = lead.Margin;
         if (sideOff) { topRow.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); shift = topRow.DesiredSize.Width; LeftSide.Children.Remove(topRow); topRow.HorizontalAlignment = HorizontalAlignment.Left; topRow.VerticalAlignment = VerticalAlignment.Top; Grid.SetColumnSpan(topRow, 2); g.Children.Add(topRow); }
         else { g.Children.Remove(topRow); topRow.HorizontalAlignment = HorizontalAlignment.Stretch; LeftSide.Children.Insert(0, topRow); }
-        lead.Margin = new Thickness(m.Left + (sideOff ? shift : -shift), m.Top, m.Right, m.Bottom); left.Visibility = wall.Visibility = sideOff ? Visibility.Collapsed : Visibility.Visible; Theme(light);
-        Slide(RightSide, sideOff ? sideW : -sideW); if (!sideOff) { Slide(left, -sideW); Slide(wall, -sideW); }
+        lead.Margin = new Thickness(m.Left + (sideOff ? shift : -shift), m.Top, m.Right, m.Bottom); left.Visibility = sideOff ? Visibility.Collapsed : Visibility.Visible; Theme(light);
+        Slide(RightSide, sideOff ? sideW : -sideW); if (!sideOff) Slide(left, -sideW);
     }
 
     // The sidebar rows of macOS Tahoe: small gray headings, and names behind an accent-colored sign.
@@ -328,9 +315,9 @@ class MacWin : Window
         var it = new ListBoxItem { Content = d, Tag = tag ?? name, Height = 28, HorizontalContentAlignment = HorizontalAlignment.Stretch }; AutomationProperties.SetName(it, name); return it;
     }
 
-    // A pane without the wallpaper shining through.
+    // A pane that lets nothing through.
     bool plain, black;
-    protected void Plain(Brush own = null) { plain = true; if (own != null) { left.Background = own; black = true; topRow.MinHeight = 0; } else U.Dyn(left, Border.BackgroundProperty, "WinTop"); }
+    protected void Plain(Brush own = null) { plain = true; if (own != null) { left.Background = own; black = true; topRow.MinHeight = 0; } else U.Dyn(left, Border.BackgroundProperty, "WinTop"); Hole(); }
 
     double maxW, maxH, minW, minH;   // Kept while the window fills the screen.
     // The one size of a fixed-size app; while it fills the screen, the size to come back to.

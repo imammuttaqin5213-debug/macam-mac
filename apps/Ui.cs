@@ -29,15 +29,16 @@ static class U
     public static uint Own;   // An accent color of the app itself, 0: the one chosen in System Settings.
     public static int Look = 1;   // 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
     public static bool Light, RefDark;   // RefDark: an app whose reference picture is dark.
+    public const byte Film = 185;   // The sidebar: enough of its color to read on, the rest is what is behind the window.
     public static uint SideTone = 0xFAFAFA, WinTone, LightTone;   // WinTone: the window color of an app that is always dark.
     // look: 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
-    public static void Theme(bool light, uint accent, bool glass, int look)
+    public static void Theme(bool light, uint accent, int look)
     {
-        var r = new ResourceDictionary(); Action<string, uint, byte> s = (k, c, a) => r[k] = B(c, a); bool wall = glass && (look == 1 || look == 2);
+        var r = new ResourceDictionary(); Action<string, uint, byte> s = (k, c, a) => r[k] = B(c, a);
         Light = light; Look = look; s("Accent", accent, 255); r["Gloss"] = Brushes.Transparent; s("SideCap", 0x6E7C8C, 255);
         s("KeyTop", light ? 0xC3C8CBu : 0x717576u, 255); s("KeyOn", light ? 0x9FA5A9u : 0x9A9D9Eu, 255); s("KeyDig", light ? 0xE3E6E8u : 0x464B4Eu, 255); s("KeyFn", light ? 0xD3D7DAu : 0x313437u, 255); s("KeyBox", light ? 0xE9EBEDu : 0x181B1Du, 255);   // Calculator.
         s("Text", light ? 0x1D1D1Fu : 0xF2F2F4u, 255); s("Text2", look == 3 && !RefDark ? 0x55555Au : light ? 0x7B7B80u : 0x9A9A9Fu, 255);
-        s("Win", light ? 0xF2F2F4u : look == 2 ? 0x232425u : 0x1E1E1Eu, 255); s("SideBg", light ? SideTone : 0x242426u, wall && !light ? look == 1 ? (byte)150 : (byte)105 : (byte)255);
+        s("Win", light ? 0xF2F2F4u : look == 2 ? 0x232425u : 0x1E1E1Eu, 255); s("SideBg", light ? SideTone : 0x242426u, Film);
         s("Card", light ? 0xFFFFFFu : look == 2 ? 0x292A2Bu : 0x2C2C2Du, 255); s("Line", light ? 0x000000u : 0xFFFFFFu, light ? (byte)22 : (byte)20);
         s("Edge", light ? 0x000000u : 0xFFFFFFu, 38); s("Ctl", light ? 0x000000u : 0xFFFFFFu, light ? (byte)18 : (byte)30);
         s("Track", light ? 0x000000u : 0xFFFFFFu, light ? (byte)36 : (byte)52); s("Press", light ? 0x000000u : 0xFFFFFFu, 30);
@@ -50,7 +51,7 @@ static class U
         if (look == 2)
         {
             // Sequoia: flat toolbars, a light gray window and a darker sidebar.
-            r["Caps"] = r["Rim"] = Brushes.Transparent; if (light && LightTone == 0 && (BlueSide || GrayPage)) s("Win", 0xEDEDEC, 255); if (light) s("SideBg", 0xE1E0DF, 255);
+            r["Caps"] = r["Rim"] = Brushes.Transparent; if (light && LightTone == 0 && (BlueSide || GrayPage)) s("Win", 0xEDEDEC, 255); if (light) s("SideBg", 0xE1E0DF, Film);
         }
         r["WinTop"] = r["Win"]; r["SideTop"] = r["SideBg"]; if (look != 3 || RefDark) { Swap(r); return; }   // An app that is always dark keeps its own colors.
         // One gray title bar over the whole window, glossy blue for what is chosen, small gel buttons.

@@ -30,7 +30,7 @@ $popupStyles = @{
             'Foreground@Checked=$MacOnInk', 'Foreground@CheckedPointerOver=$MacOnInk', 'Foreground@CheckedPressed=$MacOnInk', 'BorderThickness=0', 'CornerRadius=$MacRoundSmall'))
 }
 $lookDefault = [ordered]@{
-    MacGlass = '<WindhawkBlur BlurAmount="18" TintColor="#480C121E" FallbackColor="#FF0C121E"/>'
+    MacGlass = '<WindhawkBlur BlurAmount="18" TintColor="#AF08080E" FallbackColor="#FF08080E"/>'
     MacEdge = '<LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#C8FFFFFF" Offset="0"/><GradientStop Color="#40FFFFFF" Offset="0.45"/><GradientStop Color="#80FFFFFF" Offset="1"/></LinearGradientBrush>'
     MacTheme = 'Dark'; MacInk = 'White'; MacTrack = '#40FFFFFF'; MacFill = 'White'; MacFilmRest = '#1EFFFFFF'; MacFilmOver = '#33FFFFFF'; MacFilmDown = '#44FFFFFF'; MacFilmOff = '#10FFFFFF'
     MacOnRest = 'White'; MacOnOver = '#E6FFFFFF'; MacOnDown = '#CCFFFFFF'; MacOnInk = '#FF1C1C1E'; MacRoundBig = 22; MacRoundMid = 18; MacRoundMenu = 12; MacRoundTip = 10; MacRoundSmall = 14
