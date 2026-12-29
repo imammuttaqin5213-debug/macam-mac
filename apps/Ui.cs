@@ -28,6 +28,7 @@ static class U
     public static bool BlueSide;   // System Settings marks its page in the accent color; the other apps in gray, as on macOS Tahoe.
     public static uint Own;   // An accent color of the app itself, 0: the one chosen in System Settings.
     public static int Look = 1;   // 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
+    public static bool Borders;   // Accessibility > Display > Show borders.
     public static bool Light, RefDark;   // RefDark: an app whose reference picture is dark.
     public const byte Film = 185;   // The sidebar: enough of its color to read on, the rest is what is behind the window.
     public static uint SideTone = 0xFAFAFA, WinTone, LightTone;   // WinTone: the window color of an app that is always dark.
@@ -48,6 +49,9 @@ static class U
         if (WinTone != 0 && !light) s("Win", WinTone, 255); if (LightTone != 0 && light) s("Win", LightTone, 255);
         bool blue = BlueSide || look == 3; r["Sel"] = blue ? r["Accent"] : light ? B(0x000000, 23) : r["Track"]; r["SelText"] = blue ? Brushes.White : r["Text"]; s("Caps", light ? 0xFFFFFFu : 0x333335u, 255);
         s("Rim", light ? 0x000000u : 0xFFFFFFu, light ? (byte)13 : (byte)34);
+        foreach (var t in Tints) r["Tint" + t.Key] = look == 0 ? B(t.Value) : r["Accent"];
+        if (look == 0) r["Gloss"] = Drop;
+        r["Outline"] = Brushes.Transparent; if (Borders) { byte o = light ? (byte)120 : (byte)150; foreach (var k in new[] { "Outline", "Edge", "Rim" }) s(k, light ? 0x000000u : 0xFFFFFFu, o); s("Line", light ? 0x000000u : 0xFFFFFFu, 80); }
         if (look == 2)
         {
             // Sequoia: flat toolbars, a light gray window and a darker sidebar.
@@ -59,6 +63,14 @@ static class U
         r["WinTop"] = Bar(pg); r["SideTop"] = Bar(0xD6DDE5); r["Sel"] = Fall(0x4580C8, 0, 0x578ED2, .05, 0x1A57AD, 1); r["Caps"] = Fall(0xFDFDFD, 0, 0xE4E4E4, .5, 0xD2D2D2, 1);
         var gl = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(0xFFFFFF, 200), 0), new GradientStop(C(0xFFFFFF, 60), .44), new GradientStop(C(0xFFFFFF, 0), .55), new GradientStop(C(0xFFFFFF, 120), 1) }, 90); gl.Freeze(); r["Gloss"] = gl; Swap(r);
     }
+    // Golden Gate gives each sidebar sign a color of its own; the other models draw them all in the accent color.
+    static readonly Dictionary<string, uint> Tints = new Dictionary<string, uint> { { "Blue", 0x0A84FF }, { "Red", 0xFF453A }, { "Pink", 0xFF2D55 }, { "Orange", 0xFF9500 }, { "Yellow", 0xF5B800 }, { "Green", 0x30C552 }, { "Teal", 0x30B0C7 }, { "Indigo", 0x5E5CE6 }, { "Purple", 0xAF52DE }, { "Gray", 0x8E8E93 } };
+    static readonly Dictionary<int, string> GlyphTints = new Dictionary<int, string> {
+        { 0xE728, "Pink" }, { 0xE735, "Yellow" }, { 0xE718, "Orange" }, { 0xE8D6, "Pink" }, { 0xE93C, "Pink" }, { 0xE90B, "Pink" }, { 0xF0E2, "Purple" }, { 0xE77B, "Red" }, { 0xE8B9, "Teal" }, { 0xE8B2, "Indigo" }, { 0xE714, "Indigo" }, { 0xE80F, "Orange" }, { 0xE7F4, "Blue" }, { 0xEDA2, "Gray" },
+        { 0xE8F1, "Orange" }, { 0xE902, "Green" }, { 0xF4A9, "Purple" }, { 0xE740, "Teal" }, { 0xE896, "Green" }, { 0xE8C8, "Gray" }, { 0xE70F, "Orange" }, { 0xED1A, "Gray" }, { 0xE786, "Red" }, { 0xE710, "Gray" }, { 0xE8D2, "Purple" }, { 0xE713, "Gray" }, { 0xE722, "Green" }, { 0xE749, "Gray" }, { 0xE8FE, "Teal" }, { 0xE16E, "Purple" }, { 0xE7F8, "Blue" }, { 0xE7F1, "Orange" }, { 0xE8EA, "Green" }, { 0xE74D, "Red" }, { 0xE823, "Blue" }, { 0xE707, "Green" } };
+    public static string Tint(object sign) { string t; return sign is int && GlyphTints.TryGetValue((int)sign, out t) ? "Tint" + t : "TintBlue"; }
+    static readonly Brush Drop = Shine();   // Light from above and a glow at the bottom, as on a drop of glass.
+    static Brush Shine() { var g = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(0xFFFFFF, 165), 0), new GradientStop(C(0xFFFFFF, 40), .42), new GradientStop(C(0xFFFFFF, 0), .6), new GradientStop(C(0xFFFFFF, 95), 1) }, 90); g.Freeze(); return g; }
     // All colors at once: one by one, a window with thousands of files looks through all of them for each color.
     static void Swap(ResourceDictionary r) { var m = Res.MergedDictionaries; if (m.Count == 0) m.Add(r); else m[0] = r; }
     static Brush Fall(uint a, double x, uint b, double y, uint c, double z) { var g = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(a), x), new GradientStop(C(b), y), new GradientStop(C(c), z) }, 90); g.Freeze(); return g; }

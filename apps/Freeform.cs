@@ -27,7 +27,7 @@ static class Start
 }
 
 // What a board has besides its drawing. Gone: when it was deleted.
-class Meta { public string File, Folder = "", Scenes = ""; public bool Fav, Grid; public DateTime? Gone; }
+class Meta { public string File, Folder = "", Scenes = ""; public bool Fav, Grid; public DateTime? Gone; public string Paper = ""; }
 
 class BoardWin : MacWin
 {
@@ -52,7 +52,7 @@ class BoardWin : MacWin
     public BoardWin() : base("Freeform", "freeform.png", 1100, 740, 220)
     {
         App.Win = this; MinWidth = 860; save = X.Later(Save, 800);
-        foreach (var r in Store.Read("freeform.txt")) if (r[0] == "folder") folders.Add(new[] { Store.At(r, 1), Store.At(r, 2), Store.At(r, 3) }); else metas.Add(new Meta { File = Store.At(r, 1), Folder = Store.At(r, 2), Fav = Store.At(r, 3) == "1", Gone = Store.D(Store.At(r, 4)), Scenes = Store.At(r, 5), Grid = Store.At(r, 6) == "1" });
+        foreach (var r in Store.Read("freeform.txt")) if (r[0] == "folder") folders.Add(new[] { Store.At(r, 1), Store.At(r, 2), Store.At(r, 3) }); else metas.Add(new Meta { File = Store.At(r, 1), Folder = Store.At(r, 2), Fav = Store.At(r, 3) == "1", Gone = Store.D(Store.At(r, 4)), Scenes = Store.At(r, 5), Grid = Store.At(r, 6) == "1", Paper = Store.At(r, 7) });
         foreach (var m in metas.Where(m => m.Gone != null && m.Gone < DateTime.Now.AddDays(-30)).ToList()) Erase(m);
         if (!Directory.GetFiles(Dir, "*.xaml").Any() && !App.Testing) File.WriteAllText(IOPath.Combine(Dir, "Untitled.xaml"), XamlWriter.Save(new InkCanvas()));
         LeftSide.Children.Add(side); side.SelectionChanged += (s, e) => { var i = side.SelectedItem as ListBoxItem; if (!quiet && i != null) { where = (string)i.Tag; Browse(); } };
@@ -60,7 +60,7 @@ class BoardWin : MacWin
         var right = new DockPanel(); DockPanel.SetDock(lead, Side.Top); Panel.SetZIndex(lead, 2); right.Children.Add(lead); right.Children.Add(page); RightSide.Children.Add(right); find.TextChanged += (s, e) => { if (cur == null) Cards(); }; MakeBoard();
         PreviewKeyDown += Keys_; Closing += (s, e) => { if (cur != null) { save.Stop(); if (!App.Testing) { Save(); Thumb(); } } }; Browse();
     }
-    void WriteMeta() { Store.Write("freeform.txt", folders.Select(f => new[] { "folder", f[0], f[1], f[2] }).Concat(metas.Select(m => new[] { "board", m.File, m.Folder, m.Fav ? "1" : "", Store.D(m.Gone), m.Scenes, m.Grid ? "1" : "" })).Concat(new[] { new[] { "folder-end" } }.Where(x => false))); }
+    void WriteMeta() { Store.Write("freeform.txt", folders.Select(f => new[] { "folder", f[0], f[1], f[2] }).Concat(metas.Select(m => new[] { "board", m.File, m.Folder, m.Fav ? "1" : "", Store.D(m.Gone), m.Scenes, m.Grid ? "1" : "", m.Paper })).Concat(new[] { new[] { "folder-end" } }.Where(x => false))); }
     Meta Of(string f) { var n = IOPath.GetFileName(f); var m = metas.FirstOrDefault(x => x.File.Equals(n, StringComparison.OrdinalIgnoreCase)); if (m == null) metas.Add(m = new Meta { File = n }); return m; }
     static string Name_(string f) { return IOPath.GetFileNameWithoutExtension(f); }
 
@@ -138,7 +138,7 @@ class BoardWin : MacWin
         ink.LayoutTransform = zoom; Frame_(); ink.UseCustomCursor = false; view.Content = ink; board.Children.Add(view); board.Children.Add(fmt); board.Children.Add(pens); ink.PreferredPasteFormats = new[] { InkCanvasClipboardFormat.InkSerializedFormat, InkCanvasClipboardFormat.Xaml };
         percent.Width = 38; percent.TextAlignment = TextAlignment.Center; var pc = K.Bare(percent, "Zoom", () => { }); pc.Click += (s, e) => { var m = new ContextMenu(); foreach (var z in new[] { 25, 50, 75, 100, 150, 200, 400 }) { int v = z; m.Items.Add(K.Item(v + "%", () => Zoom(v / 100.0), null, Math.Abs(zoom.ScaleX - v / 100.0) < .01)); } m.Items.Add(new Separator()); m.Items.Add(K.Item("Zoom to Fit", Fit, "Ctrl+0")); m.Items.Add(K.Item("Zoom to Selection", () => { if (chosen.Count > 0) Fit(ink.GetSelectionBounds()); }, null, false, chosen.Count > 0)); K.Drop(pc, m); };
         Button st = null; st = Tool("M2,3H14V13H2ZM8,5L8.9,7L11,7.2L9.4,8.6L9.9,10.8L8,9.7L6.1,10.8L6.6,8.6L5,7.2L7.1,7Z", "Scenes", () => K.Drop(st, Scenes_())); var zc = Caps(Tool(0xE738, "Zoom out (Ctrl+-)", () => Zoom(zoom.ScaleX / 1.25), 11), pc, Tool(0xE710, "Zoom in (Ctrl++)", () => Zoom(zoom.ScaleX * 1.25), 11), st); zc.HorizontalAlignment = HorizontalAlignment.Left; zc.VerticalAlignment = VerticalAlignment.Bottom; zc.Margin = new Thickness(14, 0, 0, 14); board.Children.Add(zc);
-        Button ln = null, gr = null; ln = Tool("M4,9.5A2,2,0,1,0,4,13.5A2,2,0,1,0,4,9.5ZM12,9.5A2,2,0,1,0,12,13.5A2,2,0,1,0,12,9.5ZM8,2.5A2,2,0,1,0,8,6.5A2,2,0,1,0,8,2.5ZM4,9.5C4,7,5,5.5,6.2,5M12,9.5C12,7,11,5.5,9.8,5", "Connector lines", () => { links = !links; ln.Opacity = links ? 1 : .4; Bar(); }); gr = Tool("M2.5,2.5H13.5V13.5H2.5Z", "Grid and guides", () => K.Drop(gr, K.Menu(K.Item("Show Grid", () => { var m = Of(cur); m.Grid = !m.Grid; WriteMeta(); Paper(); }, null, cur != null && Of(cur).Grid), K.Item("Snap to Grid", () => snap = !snap, null, snap)))); var lc = Caps(ln, gr); lc.HorizontalAlignment = HorizontalAlignment.Right; lc.VerticalAlignment = VerticalAlignment.Bottom; lc.Margin = new Thickness(0, 0, 14, 14); board.Children.Add(lc);
+        Button ln = null, gr = null; ln = Tool("M4,9.5A2,2,0,1,0,4,13.5A2,2,0,1,0,4,9.5ZM12,9.5A2,2,0,1,0,12,13.5A2,2,0,1,0,12,9.5ZM8,2.5A2,2,0,1,0,8,6.5A2,2,0,1,0,8,2.5ZM4,9.5C4,7,5,5.5,6.2,5M12,9.5C12,7,11,5.5,9.8,5", "Connector lines", () => { links = !links; ln.Opacity = links ? 1 : .4; Bar(); }); gr = Tool("M2.5,2.5H13.5V13.5H2.5Z", "Grid and guides", () => K.Drop(gr, K.Menu(K.Item("Show Grid", () => { var m = Of(cur); m.Grid = !m.Grid; WriteMeta(); Paper(); }, null, cur != null && Of(cur).Grid), K.Item("Snap to Grid", () => snap = !snap, null, snap)))); Button tn = null; tn = Tool(0xE790, "Board color", () => { if (cur != null) K.Drop(tn, TintMenu()); }, 14); Perfect.On(ink); var lc = Caps(ln, gr, tn); lc.HorizontalAlignment = HorizontalAlignment.Right; lc.VerticalAlignment = VerticalAlignment.Bottom; lc.Margin = new Thickness(0, 0, 14, 14); board.Children.Add(lc);
         ink.StrokeCollected += (s, e) => Changed(); ink.StrokeErased += (s, e) => Changed(); ink.SelectionChanged += (s, e) => { chosen = ink.GetSelectedElements().ToList(); Bar(); }; ink.SelectionMoving += (s, e) => { fmt.Visibility = Visibility.Collapsed; if (snap) { var r = e.NewRectangle; r.X = Math.Round(r.X / 20) * 20; r.Y = Math.Round(r.Y / 20) * 20; e.NewRectangle = r; } }; ink.SelectionMoved += (s, e) => { Lines(); Changed(); Bar(); }; ink.SelectionResizing += (s, e) => fmt.Visibility = Visibility.Collapsed; ink.SelectionResized += (s, e) => { Lines(); Changed(); Bar(); };
         view.PreviewMouseWheel += (s, e) => { if (Keyboard.Modifiers == ModifierKeys.Control) Zoom(zoom.ScaleX * (e.Delta > 0 ? 1.1 : 1 / 1.1), e.GetPosition(view)); else if (Keyboard.Modifiers == ModifierKeys.Shift) view.ScrollToHorizontalOffset(view.HorizontalOffset - e.Delta); else view.ScrollToVerticalOffset(view.VerticalOffset - e.Delta); e.Handled = true; }; view.ScrollChanged += (s, e) => { if (fmt.Visibility == Visibility.Visible) PlaceBar(); };
         // The middle button, or the space bar with the left one, moves the board.
@@ -181,11 +181,11 @@ class BoardWin : MacWin
     {
         if (xaml.Contains("clr-namespace") || xaml.Contains("DataProvider")) throw new InvalidDataException("It holds something a board never has.");   // Such a file could start programs.
         var old = (InkCanvas)XamlReader.Parse(xaml); ink.Select(new UIElement[0]); ink.Children.Clear(); ink.Strokes = old.Strokes.Clone(); double w = 4000, h = 3000;
-        foreach (var c in old.Children.OfType<FrameworkElement>().ToList()) { old.Children.Remove(c); Hook(c); ink.Children.Add(c); var r = BoundsOf(c); w = Math.Max(w, r.Right + 1500); h = Math.Max(h, r.Bottom + 1200); } ink.Width = w; ink.Height = h; Dress(!IsLight); ink.UpdateLayout();
+        foreach (var c in old.Children.OfType<FrameworkElement>().ToList()) { old.Children.Remove(c); Hook(c); ink.Children.Add(c); var r = BoundsOf(c); w = Math.Max(w, r.Right + 1500); h = Math.Max(h, r.Bottom + 1200); } ink.Width = w; ink.Height = h; Dress(Dim); ink.UpdateLayout();
     }
     // On a dark board black ink and text without a fill of its own show in white, as on a Mac; files and pictures keep black.
     static readonly Color Chalk = U.C(0xFEFEFE);
-    protected override void Themed() { if (cur == null) return; Dress(!IsLight); Paper(); if (ink.EditingMode == InkCanvasEditingMode.Ink) Draw(); }
+    protected override void Themed() { if (cur == null) return; Dress(Dim); Paper(); if (ink.EditingMode == InkCanvasEditingMode.Ink) Draw(); }
     void Dress(bool dark)
     {
         Color a = dark ? Colors.Black : Chalk, b = dark ? Chalk : Colors.Black; Func<Brush, bool> isA = x => x is SolidColorBrush && ((SolidColorBrush)x).Color == a; bool was = quiet; quiet = true;
@@ -204,7 +204,7 @@ class BoardWin : MacWin
         return false;
     }
     // Saves through XamlWriter: strokes and the items with their places.
-    void Save() { if (cur == null) return; var had = ink.Background; ink.Background = Brushes.White; Dress(false); var x = XamlWriter.Save(ink); ink.Background = had; Dress(!IsLight); if (x == last && File.Exists(cur)) return; var t = cur + ".tmp"; File.WriteAllText(t, x); if (File.Exists(cur)) File.Replace(t, cur, null); else File.Move(t, cur); if (last != null) { past.Add(last); if (past.Count > 40) past.RemoveAt(0); next.Clear(); } last = x; }
+    void Save() { if (cur == null) return; var had = ink.Background; ink.Background = Brushes.White; Dress(false); var x = XamlWriter.Save(ink); ink.Background = had; Dress(Dim); if (x == last && File.Exists(cur)) return; var t = cur + ".tmp"; File.WriteAllText(t, x); if (File.Exists(cur)) File.Replace(t, cur, null); else File.Move(t, cur); if (last != null) { past.Add(last); if (past.Count > 40) past.RemoveAt(0); next.Clear(); } last = x; }
     void Changed() { X.Again(save); }
     void Undo(List<string> from, List<string> to) { save.Stop(); Save(); if (from.Count == 0) return; var x = from[from.Count - 1]; from.RemoveAt(from.Count - 1); to.Add(last); Show_(x); Lines(); last = x; File.WriteAllText(cur, x); }
     void Hook(UIElement c) { foreach (var t in Boxes(c)) { var b = t; b.TextChanged += (s, e) => Changed(); b.LostKeyboardFocus += (s, e) => { if (ink.EditingMode == InkCanvasEditingMode.None && pens.Visibility != Visibility.Visible && !(e.NewFocus is TextBox)) ink.EditingMode = InkCanvasEditingMode.Select; }; } }
@@ -218,11 +218,17 @@ class BoardWin : MacWin
     {
         var r = Content_(); if (r.IsEmpty || r.Width < 1) return null; r.Inflate(24, 24); ink.Select(new UIElement[0]); var had = ink.Background; ink.Background = Brushes.White; Dress(false); double k = Math.Min(3, width / r.Width); var v = new DrawingVisual(); ink.UpdateLayout();
         using (var c = v.RenderOpen()) { c.DrawRectangle(Brushes.White, null, new Rect(0, 0, r.Width * k, r.Height * k)); c.DrawRectangle(new VisualBrush(ink) { Viewbox = r, ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill }, null, new Rect(0, 0, r.Width * k, r.Height * k)); }
-        var b = new RenderTargetBitmap(Math.Max(1, (int)(r.Width * k)), Math.Max(1, (int)(r.Height * k)), 96, 96, PixelFormats.Pbgra32); b.Render(v); ink.Background = had; Dress(!IsLight); b.Freeze(); return b;
+        var b = new RenderTargetBitmap(Math.Max(1, (int)(r.Width * k)), Math.Max(1, (int)(r.Height * k)), 96, 96, PixelFormats.Pbgra32); b.Render(v); ink.Background = had; Dress(Dim); b.Freeze(); return b;
     }
+    // The color of the board: automatic follows Light and Dark. Ink that would vanish on it turns white or black.
+    static readonly string[] Boards_ = { "Automatic=", "White=FFFFFF", "Black=1E1E1E", "Cream=FBF3E0", "Yellow=FFF3B8", "Pink=FFE1E8", "Purple=EDE2FF", "Blue=DDEEFF", "Green=DFF5E3", "Midnight=17233C", "Forest=17301F", "Plum=33183A" };
+    SolidColorBrush Page_() { uint v; var m = cur == null ? "" : Of(cur).Paper; return U.B(uint.TryParse(m, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v) ? v : IsLight ? 0xFFFFFFu : 0x1E1E1Eu); }
+    bool Dim { get { var c = Page_().Color; return .299 * c.R + .587 * c.G + .114 * c.B < 110; } }
+    void Tint_(string hex) { Of(cur).Paper = hex; WriteMeta(); Dress(Dim); Paper(); if (ink.EditingMode == InkCanvasEditingMode.Ink) Draw(); }
+    ContextMenu TintMenu() { return K.Menu(Boards_.Select(x => { var n = x.Split('='); var i = K.Item(n[0], () => Tint_(n[1]), null, Of(cur).Paper == n[1]); if (n[1] != "") i.Icon = new Ellipse { Width = 13, Height = 13, Fill = U.B(Convert.ToUInt32(n[1], 16)), Stroke = U.B(0x808080, 120), StrokeThickness = 1 }; return (object)i; }).ToArray()); }
     void Paper()
     {
-        var page = IsLight ? Brushes.White : U.B(0x1E1E1E); if (!Of(cur).Grid) { ink.Background = page; return; } var g = new GeometryDrawing(U.B(IsLight ? 0xC9C9CEu : 0x4A4A4Du), null, new EllipseGeometry(new Point(10, 10), 1, 1)); var d = new DrawingGroup(); d.Children.Add(new GeometryDrawing(page, null, new RectangleGeometry(new Rect(0, 0, 20, 20)))); d.Children.Add(g); ink.Background = new DrawingBrush(d) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 20, 20), ViewportUnits = BrushMappingMode.Absolute };
+        var page = Page_(); lead.Background = Of(cur).Paper == "" ? null : page; if (!Of(cur).Grid) { ink.Background = page; return; } var g = new GeometryDrawing(U.B(Dim ? 0x4A4A4Du : 0xC9C9CEu), null, new EllipseGeometry(new Point(10, 10), 1, 1)); var d = new DrawingGroup(); d.Children.Add(new GeometryDrawing(page, null, new RectangleGeometry(new Rect(0, 0, 20, 20)))); d.Children.Add(g); ink.Background = new DrawingBrush(d) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 20, 20), ViewportUnits = BrushMappingMode.Absolute };
     }
     void Zoom(double z, Point? at = null)
     {
@@ -260,7 +266,7 @@ class BoardWin : MacWin
     void Put(UIElement e, Point? where_ = null)
     {
         Select(); var f = (FrameworkElement)e; var p = where_ ?? new Point((view.HorizontalOffset + view.ViewportWidth / 2) / zoom.ScaleX - (double.IsNaN(f.Width) ? 100 : f.Width) / 2, (view.VerticalOffset + view.ViewportHeight / 2) / zoom.ScaleY - (double.IsNaN(f.Height) ? 30 : f.Height) / 2); while (ink.Children.OfType<FrameworkElement>().Any(c => Math.Abs(InkCanvas.GetLeft(c) - p.X) < 4 && Math.Abs(InkCanvas.GetTop(c) - p.Y) < 4)) p.Offset(24, 24);
-        InkCanvas.SetLeft(e, Math.Max(0, p.X)); InkCanvas.SetTop(e, Math.Max(0, p.Y)); Hook(e); ink.Children.Add(e); Dress(!IsLight); ink.UpdateLayout(); var t = Boxes(e).FirstOrDefault(); if (Kind(e) == "text" && t != null) Type_(t); else ink.Select(new[] { e }); Changed();
+        InkCanvas.SetLeft(e, Math.Max(0, p.X)); InkCanvas.SetTop(e, Math.Max(0, p.Y)); Hook(e); ink.Children.Add(e); Dress(Dim); ink.UpdateLayout(); var t = Boxes(e).FirstOrDefault(); if (Kind(e) == "text" && t != null) Type_(t); else ink.Select(new[] { e }); Changed();
     }
     void Pick() { var d = new Microsoft.Win32.OpenFileDialog { Filter = "All files|*.*|Pictures|" + string.Join(";", Files.Images.Select(x => "*" + x)), Multiselect = true }; if (d.ShowDialog(this) != true) return; foreach (var f in d.FileNames) Attach(f, null); }
     // The board keeps its own copy, so it stays whole when the file moves.
@@ -289,7 +295,7 @@ class BoardWin : MacWin
     void Join()
     {
         var two = chosen.Where(c => Kind(c) != "link").Take(2).ToList(); if (two.Count == 0) return; if (two.Count == 1) { var r = BoundsOf((FrameworkElement)two[0]); var twin = Kind(two[0]) == "note" ? Note("") : Shape_("Rounded Rectangle", 160, 100); InkCanvas.SetLeft(twin, r.Right + 120); InkCanvas.SetTop(twin, r.Y); Hook(twin); ink.Children.Add(twin); ink.UpdateLayout(); two.Add(twin); }
-        ink.Children.Insert(0, new Path { Tag = "link|" + Store.Id() + "|" + IdOf(two[0]) + ">" + IdOf(two[1]), Stroke = new SolidColorBrush(U.C(0x3A3A3C)), Fill = new SolidColorBrush(U.C(0x3A3A3C)), StrokeThickness = 2.5, StrokeLineJoin = PenLineJoin.Round, IsHitTestVisible = false }); Dress(!IsLight); Lines(); ink.Select(new[] { two[1] }); Changed();
+        ink.Children.Insert(0, new Path { Tag = "link|" + Store.Id() + "|" + IdOf(two[0]) + ">" + IdOf(two[1]), Stroke = new SolidColorBrush(U.C(0x3A3A3C)), Fill = new SolidColorBrush(U.C(0x3A3A3C)), StrokeThickness = 2.5, StrokeLineJoin = PenLineJoin.Round, IsHitTestVisible = false }); Dress(Dim); Lines(); ink.Select(new[] { two[1] }); Changed();
     }
     void Lines()
     {

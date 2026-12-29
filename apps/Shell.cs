@@ -73,7 +73,7 @@ static class App
         try { Win = make(arg); }
         catch (Exception e) { Log(e); if (!Testing) MessageBox.Show(e.Message, name); return 1; }
         if (Testing) { Directory.CreateDirectory(dir); Win.Dispatcher.BeginInvoke((Action)(() => { Out = dir; try { shots(dir); if (!Win.Zooms()) Log(new Exception("zoom")); } catch (Exception e) { Log(e); } Console.WriteLine("errors " + Errors); Win.Close(); }), DispatcherPriority.ApplicationIdle); }
-        app.Run(Win); GC.KeepAlive(one); return Testing ? Errors : 0;
+        if (!Testing && Win.Apart(arg)) { app.MainWindow = Win; new WindowInteropHelper(Win).EnsureHandle(); app.Run(); } else app.Run(Win); GC.KeepAlive(one); return Testing ? Errors : 0;
     }
 
     // For the self-check: waits until the page has read everything, then saves a picture of the window.
@@ -244,7 +244,7 @@ class MacWin : Window
     public void Theme(bool l)
     {
         int look = Model(); bool bar = look == 3 && !U.RefDark; if (bar) l = true;   // Leopard was always light.
-        light = l; U.Theme(l, U.Own != 0 ? U.Own : (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), look);
+        light = l; U.Borders = App.Testing ? Environment.GetEnvironmentVariable("MACAM_BORDERS") == "1" : Reg.Int(@"HKCU\Software\MacamMac", "showBorders", 0) != 0; U.Theme(l, U.Own != 0 ? U.Own : (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), look);
         double r = new[] { 16.0, 26, 10, 5 }[look]; bool island = look == 1 && !one; if (!plain) U.Dyn(left, Border.BackgroundProperty, look == 3 ? "SideTop" : "SideBg"); Frame.CornerRadius = rim.CornerRadius = new CornerRadius(r); Round(); topRow.MinHeight = bar && !black ? 58 : 0;   // Leopard: the list starts below the title bar.
         if (!one) ((Grid)Frame.Child).ColumnDefinitions[0].Width = new GridLength(sideOff ? 0 : sideW + (island ? 14 : 0));
         left.CornerRadius = island ? new CornerRadius(19) : one ? new CornerRadius(r) : new CornerRadius(r, 0, 0, r); left.Margin = new Thickness(island ? 7 : 0); left.BorderThickness = island ? new Thickness(1) : new Thickness(0, 0, one ? 0 : 1, 0); Hole();
@@ -263,6 +263,10 @@ class MacWin : Window
     public virtual void Refresh() { }
     public virtual string Current { get { return ""; } }
     protected virtual void Asked(string arg) { }
+    // Something else changes this app's files: first it writes down what it has (true), then it reads them again (false).
+    protected virtual void Sync(bool before) { }
+    // An argument that opens something of its own, like the panel of Siri: the window stays as it is.
+    public virtual bool Apart(string arg) { return false; }
 
     static Button Light(uint c, string sign, string name, Action a)
     {
@@ -270,7 +274,10 @@ class MacWin : Window
         double d = U.Look >= 2 ? 12 : 14; var g = new Grid { Width = 16, Height = 16 }; g.Children.Add(new Ellipse { Fill = U.B(c), Width = d, Height = d });
         g.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse(sign), Stroke = sign.Contains("Z") ? null : U.B(0x280A00, 165), Fill = sign.Contains("Z") ? U.B(0x002800, 165) : null, StrokeThickness = 1.35, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Opacity = 0, Margin = new Thickness(2) });
         g.Children.Add(U.Dyn(new Ellipse { Width = d, Height = d, StrokeThickness = .8, Stroke = U.B(0, U.Look == 3 ? (byte)120 : (byte)26), IsHitTestVisible = false }, Shape.FillProperty, "Gloss"));
-        var b = new Button { Style = (Style)U.Res["Bare"], Content = g, Margin = new Thickness(0, 0, 7, 0) }; AutomationProperties.SetName(b, name); b.Click += (s, e) => a(); return b;
+        var b = new Button { Style = (Style)U.Res["Bare"], Content = g, Margin = new Thickness(0, 0, 7, 0) }; AutomationProperties.SetName(b, name); b.Click += (s, e) => a();
+        // Golden Gate: the drop swells under the finger and springs back.
+        var sc = new ScaleTransform(1, 1); g.RenderTransformOrigin = new Point(.5, .5); g.RenderTransform = sc; Action<double, int, IEasingFunction> to = (v, ms, ease) => { var an = new DoubleAnimation(v, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease }; sc.BeginAnimation(ScaleTransform.ScaleXProperty, an); sc.BeginAnimation(ScaleTransform.ScaleYProperty, an); };
+        b.PreviewMouseLeftButtonDown += (s, e) => { if (U.Look == 0 && Alive) to(1.22, 110, new CubicEase()); }; Action back = () => { if (sc.ScaleX != 1) to(1, 520, new ElasticEase { Oscillations = 2, Springiness = 5 }); }; b.PreviewMouseLeftButtonUp += (s, e) => back(); b.MouseLeave += (s, e) => back(); return b;
     }
     protected static Button Tool(int glyph, string name, Action a, double size = 13)
     {
@@ -313,7 +320,7 @@ class MacWin : Window
     protected static ListBoxItem SideHead(string h) { return new ListBoxItem { Content = U.T(U.Look == 3 ? h.ToUpper() : h, 11, true, U.Look == 3 ? "SideCap" : "Text2"), IsEnabled = false, Height = 28, Margin = new Thickness(0, 5, 0, 0), VerticalContentAlignment = VerticalAlignment.Bottom }; }
     protected static ListBoxItem SideRow(int glyph, string name, object tag = null, FrameworkElement end = null)
     {
-        var d = new DockPanel(); if (glyph != 0) { var ic = U.Icon(glyph, 15, "Accent"); ic.Width = 20; ic.Margin = new Thickness(0, 0, 8, 0); d.Children.Add(ic); } if (end != null) { DockPanel.SetDock(end, System.Windows.Controls.Dock.Right); d.Children.Add(end); } var t = U.T(name); t.TextTrimming = TextTrimming.CharacterEllipsis; d.Children.Add(t);
+        var d = new DockPanel(); if (glyph != 0) { var ic = U.Icon(glyph, 15, U.Tint(glyph)); ic.Width = 20; ic.Margin = new Thickness(0, 0, 8, 0); d.Children.Add(ic); } if (end != null) { DockPanel.SetDock(end, System.Windows.Controls.Dock.Right); d.Children.Add(end); } var t = U.T(name); t.TextTrimming = TextTrimming.CharacterEllipsis; d.Children.Add(t);
         var it = new ListBoxItem { Content = d, Tag = tag ?? name, Height = 28, HorizontalContentAlignment = HorizontalAlignment.Stretch }; AutomationProperties.SetName(it, name); return it;
     }
 
@@ -397,9 +404,9 @@ class MacWin : Window
         if (m == 0x1E) TimeZoneInfo.ClearCachedData(); // The time or time zone of Windows changed; .NET keeps the old zone otherwise.
         if (m == 0x4A) // Another start hands over its argument.
         {
-            var c = (App.Copy)Marshal.PtrToStructure(l, typeof(App.Copy)); if (c.id != (IntPtr)0x4D41 || c.size < 0 || c.size > 2000) return IntPtr.Zero;
+            var c = (App.Copy)Marshal.PtrToStructure(l, typeof(App.Copy)); if (c.id == (IntPtr)0x4D42 || c.id == (IntPtr)0x4D43) { done = true; U.Try(() => Sync(c.id == (IntPtr)0x4D42)); return (IntPtr)1; } if (c.id != (IntPtr)0x4D41 || c.size < 0 || c.size > 2000) return IntPtr.Zero;
             var p = c.size == 0 ? "" : Marshal.PtrToStringUni(c.data, c.size / 2); done = true;
-            Dispatcher.BeginInvoke((Action)(() => { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); Asked(p); })); return (IntPtr)1;
+            Dispatcher.BeginInvoke((Action)(() => { if (!Apart(p)) { if (!IsVisible) Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); } Asked(p); })); return (IntPtr)1;
         }
         if (m == 0x24 && unzoomed != null) { Marshal.WriteInt32(l, 32, 20000); Marshal.WriteInt32(l, 36, 20000); }   // Windows keeps a window no wider than the screen; our see-through margin goes past it.
         if (m == 0x84 && !Fixed && unzoomed == null) // The edges of the window can be dragged.

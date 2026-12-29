@@ -3,8 +3,8 @@
 // @name            macOS Tahoe Desktop (Liquid Glass Dock + Widgets)
 // @description     Turns Windows 11 into a macOS 26 Tahoe style desktop: Liquid Glass dock with magnification and bounce, big desktop clock, menu bar, Control Center and desktop widgets
 // @version         1.0.0
-// @author          imammuttaqin5213-debug
-// @github          https://github.com/imammuttaqin5213-debug
+// @author          __AUTHOR__
+// @github          https://github.com/__GITHUB__
 // @include         explorer.exe
 // @license         GPL-3.0
 // @architecture    x86-64
@@ -403,6 +403,7 @@ Desktop Clock & Weather. What this mod adds:
 
 #include <shobjidl.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <mmsystem.h>
 #include <dwmapi.h>
 #include <psapi.h>
@@ -749,6 +750,12 @@ int IntSetting(PCWSTR name) {
     int v = 0;
     return OwnSetting(name, &v) ? v : Wh_GetIntSetting(name);
 }
+
+// The menu bar and the borders of macOS 27, chosen in System Settings.
+bool g_menuFold = false;       // The arrow hides the signs that are not always needed.
+bool g_menuPercent = true;     // The charge as a number inside the battery.
+bool g_liveMusic = true, g_liveTimer = true;  // Live Activities in the menu bar.
+bool g_showBorders = false;    // Accessibility: a line around every control.
 
 // Appearance (System Settings): "Icon & widget style" also changes the glass of
 // the desktop widgets and of Control Center, and the accent color tints it.
@@ -1202,6 +1209,16 @@ void LoadSettings() {
         int v = 0;
         g_widgetStyle = OwnSetting(L"iconStyle", &v) ? std::clamp(v, 0, 3) : 0;
         g_macStyle = OwnSetting(L"macStyle", &v) ? std::clamp(v, 0, 3) : 1;
+        auto flag = [](PCWSTR name, bool def) {
+            int f = def;
+            OwnSetting(name, &f);
+            return f != 0;
+        };
+        g_menuFold = flag(L"menuFold", false);
+        g_menuPercent = flag(L"batteryPercent", true);
+        g_liveMusic = flag(L"liveMusic", true);
+        g_liveTimer = flag(L"liveTimers", true);
+        g_showBorders = flag(L"showBorders", false);
         ShareLook();
         if (g_macStyle == 3) {
             // Leopard (2007) had no desktop widgets, notch or search field on the desktop;
@@ -2148,6 +2165,7 @@ struct ItemState {
     bool present = false;
     bool inDock = false;
     bool oddIcon = false;
+    bool back = false;   // No window, but still at work in the background.
     std::wstring hdFor;  // App id whose HD icon is shown.
     winrt::weak_ref<Controls::Image> hdImg;  // The taskbar icon we replaced.
     bool hdStale = false;  // Windows' own icon for this app isn't known yet.
@@ -2546,7 +2564,27 @@ Media::Brush MakeSheenBrush(DockCtx* c) {
     return b;
 }
 
-Media::Brush MakeDotBrush(DockCtx* c) {
+// Golden Gate shows a gray dot under an app that has no window but still runs. The
+// taskbar only knows windows, so the programs are looked up now and then.
+std::mutex g_backLock;
+[[clang::no_destroy]] std::unordered_map<std::wstring, std::pair<std::wstring, bool>> g_backApps;  // App id: its program, and whether it runs.
+bool BackOn(std::wstring const& id) {
+    if (id.empty() || g_macStyle != 0) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_backLock);
+    auto it = g_backApps.find(id);
+    if (it == g_backApps.end()) {
+        g_backApps[id] = {L"?", false};  // Looked up by BackRefresh.
+        return false;
+    }
+    return it->second.second;
+}
+
+Media::Brush MakeDotBrush(DockCtx* c, bool back = false) {
+    if (back) {
+        return Media::SolidColorBrush(c->light ? wu::Color{0xFF, 0x9A, 0x9A, 0xA0} : wu::Color{0xFF, 0x86, 0x86, 0x8C});
+    }
     if (g_macStyle == 3) {
         // Leopard's lights: white in the middle, blue around it.
         Media::LinearGradientBrush b;
@@ -2720,7 +2758,7 @@ void ApplyMaterials(DockCtx* c) {
         if (auto ind = st.indicator.get()) {
             if (auto rect = ind.try_as<Shapes::Shape>()) {
                 SetSaved(c, rect, Shapes::Shape::FillProperty(),
-                         MakeDotBrush(c));
+                         MakeDotBrush(c, st.back));
             }
         }
     }
@@ -3365,6 +3403,17 @@ void Maintain(DockCtx* c) {
             }
             st.running = running;
             st.attention = attention;
+            const bool back = !running && g_s.dotIndicator && BackOn(st.hdFor);
+            if (back != st.back) {
+                st.back = back;
+                if (auto ind = st.indicator.get()) {
+                    // The taskbar gives a hidden dot no width.
+                    SetSaved(c, ind, FrameworkElement::MinWidthProperty(), winrt::box_value(back ? (double)g_s.dotSize : 0.0));
+                    if (auto shape = ind.try_as<Shapes::Shape>()) {
+                        SetSaved(c, shape, Shapes::Shape::FillProperty(), MakeDotBrush(c, back));
+                    }
+                }
+            }
         }
     }
 
@@ -6151,6 +6200,7 @@ struct LiveStatus {
     bool reboot = false;  // An update waits for a restart.
     bool mic = false, cam = false;  // In use by an app right now.
     bool micMuted = false;          // Default microphone muted.
+    bool wired = false;             // Online through a network cable.
     std::wstring lang;    // Keyboard language (EN, ID ...) when more than one.
 };
 
@@ -6222,12 +6272,35 @@ enum WidgetAction {
     kActStage,         // Stage Manager: the Task View.
     kActEditControls,  // Windows quick settings, where its buttons are edited.
     kActOutput,        // Windows' sound output picker.
+    kActMenuFold,      // The arrow of the menu bar.
+    kActLiveMusic,     // Live Activities in the menu bar.
+    kActLiveTimer,
 };
 
 const GUID kVideoSubgroup = {0x7516b95f, 0xf776, 0x4464,
                              {0x8c, 0x53, 0x06, 0x16, 0x7f, 0x40, 0xcc, 0x99}};
 const GUID kVideoBrightness = {0xaded5e82, 0xb909, 0x4619,
                                {0x99, 0x49, 0xf5, 0xd7, 0x1d, 0xac, 0x0b, 0xcb}};
+
+// The way to the internet is a network card with a cable in it, not one of a
+// virtual machine or a VPN.
+bool WiredOnline() {
+    static const HMODULE lib = LoadLibraryExW(L"iphlpapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    static auto best = (DWORD(WINAPI*)(DWORD, PDWORD))GetProcAddress(lib, "GetBestInterface");
+    static auto entry = (DWORD(WINAPI*)(PMIB_IFROW))GetProcAddress(lib, "GetIfEntry");
+    MIB_IFROW row{};
+    if (!best || !entry || best(0x08080808, &row.dwIndex) != NO_ERROR || entry(&row) != NO_ERROR ||
+        row.dwType != 6 /* Ethernet */ || row.dwOperStatus < 4 /* Connected */) {
+        return false;
+    }
+    const std::string name((const char*)row.bDescr, std::min<size_t>(row.dwDescrLen, sizeof(row.bDescr)));
+    for (PCSTR fake : {"Virtual", "VPN", "TAP", "Hyper-V", "Loopback"}) {
+        if (name.find(fake) != std::string::npos) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // Microphone or camera in use: Windows notes when each app started and
 // stopped using it; a start without a stop means right now.
@@ -6633,6 +6706,8 @@ void LiveStatusWorker() {
             st.ssid = lastSsid;
         }
 
+        st.wired = WiredOnline();
+
         // Radio switches (Wi-Fi, Bluetooth): every few rounds, it's slower.
         if (round % 4 == 0 || radiosNow) {
             radiosNow = false;
@@ -6712,6 +6787,7 @@ void LiveStatusWorker() {
                       g_live.volume != st.volume || g_live.muted != st.muted ||
                       g_live.brightness != st.brightness || g_live.wifi != st.wifi ||
                       g_live.wifiConnected != st.wifiConnected || g_live.ssid != st.ssid ||
+                      g_live.wired != st.wired ||
                       WifiLevel(g_live.wifiSignal) != WifiLevel(st.wifiSignal) ||
                       g_live.bt != st.bt || g_live.darkMode != st.darkMode;
             g_live = st;
@@ -6818,7 +6894,64 @@ ULONGLONG FtToU64(FILETIME const& f) {
     return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime;
 }
 
+std::wstring AppLinkTarget(std::wstring const& target);
+void BackRefresh() {
+    static ULONGLONG at = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (g_macStyle != 0 || now - at < 5000) {
+        return;
+    }
+    at = now;
+    std::vector<std::wstring> ask;
+    {
+        std::lock_guard<std::mutex> lock(g_backLock);
+        for (auto const& [id, a] : g_backApps) {
+            if (a.first == L"?") {
+                ask.push_back(id);
+            }
+        }
+        if (g_backApps.empty()) {
+            return;
+        }
+    }
+    std::unordered_map<std::wstring, std::wstring> exes;
+    auto low = [](std::wstring v) {
+        CharLowerBuffW(v.data(), (DWORD)v.size());
+        return v;
+    };
+    for (auto const& id : ask) {
+        std::wstring exe = low(AppLinkTarget(id));
+        exe = exe.substr(exe.find_last_of(L'\\') + 1);
+        // Hosts of other programs say nothing about the app itself.
+        for (PCWSTR host : {L"explorer.exe", L"cmd.exe", L"powershell.exe", L"rundll32.exe", L"python.exe", L"pythonw.exe",
+                            L"mmc.exe", L"control.exe", L"conhost.exe", L"update.exe"}) {
+            if (exe == host) {
+                exe.clear();
+            }
+        }
+        exes[id] = exe.ends_with(L".exe") ? exe : L"";
+    }
+    std::unordered_set<std::wstring> on;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    PROCESSENTRY32W pe{sizeof(pe)};
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        on.insert(low(pe.szExeFile));
+    }
+    CloseHandle(snap);
+    std::lock_guard<std::mutex> lock(g_backLock);
+    for (auto& [id, a] : g_backApps) {
+        if (auto it = exes.find(id); it != exes.end()) {
+            a.first = it->second;
+        }
+        a.second = !a.first.empty() && on.contains(a.first);
+    }
+}
+
 void ReadSysStats(WidgetsState* ws, SysStats* st) {
+    BackRefresh();
     FILETIME idle, kernel, user;
     if (GetSystemTimes(&idle, &kernel, &user)) {
         ULONGLONG i = FtToU64(idle), t = FtToU64(kernel) + FtToU64(user);
@@ -7042,6 +7175,12 @@ void WGlassEdgeAt(Gdiplus::Graphics& g, Gdiplus::GraphicsPath& body, Gdiplus::Gr
         return br;
     };
     const float px = std::max(1.0f, s);  // 1 DIP, never under a pixel.
+    if (g_showBorders) {
+        Pen line(LightNow() ? Color((BYTE)(150 * std::clamp(alpha, 0.0f, 1.0f)), 0, 0, 0)
+                            : Color((BYTE)(190 * std::clamp(alpha, 0.0f, 1.0f)), 255, 255, 255),
+                 1.6f * px);
+        g.DrawPath(&line, &body);
+    }
     if (g_widgetStyle == 2) {
         // Clear, as Apple draws it: flat inside, light gathering softly towards the
         // edge, a thin dark line around it and a bright rim, strongest at the top.
@@ -8508,6 +8647,33 @@ void DrawControlCenterIcon(WPaint& w, float cx, float cy, Gdiplus::Color c) {
 
 PCWSTR const* OwnViews(std::wstring const& app);
 
+// The battery of macOS 27, as on the iPhone: filled to its charge, the number in it.
+void DrawBatteryNumber(WPaint& w, float cx, float cy, int pct, bool charging, bool saver) {
+    using namespace Gdiplus;
+    const float s = w.s, bw = 24, bh = 12.5f, x = cx - bw / 2 - 1, y = cy - bh / 2;
+    const Color ink = charging ? Color(255, 48, 209, 88)
+                      : saver  ? Color(255, 255, 204, 0)
+                      : pct <= 20 ? Color(255, 255, 69, 58)
+                                  : Color(kWWhite);
+    GraphicsPath body;
+    WRounded(body, RectF(x * s, y * s, bw * s, bh * s), 4 * s);
+    SolidBrush back(Color(96, ink.GetR(), ink.GetG(), ink.GetB())), full(ink);
+    w.g->FillPath(&back, &body);
+    Region old;
+    w.g->GetClip(&old);
+    w.g->SetClip(RectF(x * s, y * s, bw * s * std::clamp(pct, 0, 100) / 100, bh * s),
+                 CombineModeIntersect);
+    w.g->FillPath(&full, &body);
+    w.g->SetClip(&old);
+    WFill(w, x + bw + 1, cy - 2, 1.6f, 4, 0.8f, Color(pct > 98 ? 255 : 96, ink.GetR(), ink.GetG(), ink.GetB()));
+    const bool pale = ink.GetR() * 3 + ink.GetG() * 6 + ink.GetB() > 1280;
+    WText(w, std::to_wstring(std::clamp(pct, 0, 100)).c_str(), x - 4, y - 0.2f, bw + 8, bh, 9.5f,
+          FontStyleBold, pale ? Color(255, 20, 20, 22) : Color(255, 255, 255, 255), 1);
+}
+
+// Seconds left on the next timer: Control Center's, the island's or the Clock app's.
+int MenuTimerSeconds();
+
 bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& now,
                   int monW, float s, std::vector<WHot>* hot, int hover, ClockImage* out) {
     hot->clear();
@@ -8709,7 +8875,9 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
     if (!leo) {
         WGlyph(w, 0xE721, icon(kActSearch), cy, 14, kWWhite);
     }
-    if (!lv.lang.empty()) {
+    const bool gate = g_macStyle == 0;  // macOS 27 brought the arrow and the new battery.
+    const bool fold = gate && g_menuFold;
+    if (!lv.lang.empty() && !fold) {
         const float cx = icon(kActLang), bw = 20, bh = 14.5f;
         WFill(w, cx - bw / 2, cy - bh / 2, bw, bh, 3, kWWhite);
         WText(w, lv.lang.substr(0, 2).c_str(), cx - bw / 2, cy - bh / 2, bw, bh, 10,
@@ -8718,13 +8886,28 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
     {
         float cx = icon(kActWifiMenu);
         // The strength of the current network is always visible, like in macOS.
-        if (lv.wifiConnected) {
+        if (lv.wired) {
+            // A cable: the arrows and dots of the Mac.
+            Pen pen(Color(kWWhite), 1.5f * s);
+            pen.SetStartCap(LineCapRound);
+            pen.SetEndCap(LineCapRound);
+            pen.SetLineJoin(LineJoinRound);
+            for (float d : {-1.0f, 1.0f}) {
+                const PointF a[] = {{(cx + d * 4.6f) * s, (cy - 4.4f) * s},
+                                    {(cx + d * 8.4f) * s, cy * s},
+                                    {(cx + d * 4.6f) * s, (cy + 4.4f) * s}};
+                g.DrawLines(&pen, a, 3);
+            }
+            for (float d : {-3.2f, 0.0f, 3.2f}) {
+                WCircle(w, cx + d, cy, 1.9f, kWWhite);
+            }
+        } else if (lv.wifiConnected) {
             WWifi(w, cx, cy, 14, lv.wifiSignal, kWWhite);
         } else {
             WGlyph(w, 0xE701, cx, cy, 14, kWFaint);
         }
     }
-    {
+    if (!fold) {
         // Widgets button: shows or hides both desktop widgets.
         const float cx = icon(kActWidgetsToggle), d = 5.5f, gap = 1.8f;
         const Color c = g_widgetsShown ? kWWhite : kWFaint;
@@ -8733,15 +8916,82 @@ bool RenderTopBar(SysStats const& st, LiveStatus const& lv, SYSTEMTIME const& no
                   d, d, 1.4f, c);
         }
     }
-    if (!leo) {
+    if (!leo && !fold) {
         WGlyph(w, 0xE710, icon(kActWidgetsAdd), cy, 12, kWWhite);
     }
     if (st.battery >= 0) {
         // A name of its own: icon() sets the ink that is read next.
         const float cx = icon(kActBattery);
-        WGlyph(w, BatteryGlyph(st.battery, st.charging), cx, cy, 16, kWWhite);
+        if (gate && g_menuPercent) {
+            DrawBatteryNumber(w, cx, cy, st.battery, st.charging, st.saver);
+        } else {
+            WGlyph(w, BatteryGlyph(st.battery, st.charging), cx, cy, 16, kWWhite);
+        }
+    }
+    if (gate) {
+        // Live Activities: what plays with its cover and moving bars, and the timer.
+        auto capsule = [&](float wd, int act) {
+            addHot(rx - wd + 14, wd, act);
+            const float x = rx - wd + 14;
+            WFill(w, x + 2, 3.5f, wd - 4, hDip - 7, (hDip - 7) / 2,
+                  LightNow() ? Color(30, 0, 0, 0) : Color(48, 255, 255, 255));
+            rx -= wd + 2;
+            return x;
+        };
+        if (const int left = g_liveTimer ? MenuTimerSeconds() : 0; left > 0) {
+            WCHAR b[24];
+            if (left >= 3600) {
+                swprintf_s(b, L"%d:%02d:%02d", left / 3600, left / 60 % 60, left % 60);
+            } else {
+                swprintf_s(b, L"%d:%02d", left / 60, left % 60);
+            }
+            const float wd = left >= 3600 ? 82.0f : 74.0f, x = capsule(wd, kActLiveTimer);
+            WGlyph(w, 0xE916, x + 15, cy, 12, Color(255, 255, 159, 10));
+            WText(w, b, x + 25, 0, wd - 32, hDip, 12.5f, FontStyleBold, Color(255, 255, 159, 10));
+        }
+        if (const CcMedia m = CurrentCcMedia(); g_liveMusic && m.has && m.playing) {
+            const float x = capsule(58, kActLiveMusic), d = 17;
+            if (m.art) {
+                GraphicsPath p;
+                WRounded(p, RectF((x + 9) * s, (cy - d / 2) * s, d * s, d * s), 4 * s);
+                Region old;
+                g.GetClip(&old);
+                g.SetClip(&p, CombineModeIntersect);
+                g.DrawImage(m.art.get(), RectF((x + 9) * s, (cy - d / 2) * s, d * s, d * s));
+                g.SetClip(&old);
+            } else {
+                WGlyph(w, 0xE8D6, x + 17, cy, 13, kWWhite);
+            }
+            const ULONGLONG beat = GetTickCount64() / 1000;
+            for (int i = 0; i < 5; i++) {
+                const float h = 4 + (float)((beat * 7 + i * i * 5 + i * 3) % 9);
+                WFill(w, x + 33 + i * 3.6f, cy - h / 2, 2, h, 1, kWWhite);
+            }
+        }
+        // The arrow: hides what is not always needed, or brings it back.
+        const float cx = icon(kActMenuFold);
+        Pen pen(Color(kWWhite), 1.5f * s);
+        pen.SetStartCap(LineCapRound);
+        pen.SetEndCap(LineCapRound);
+        pen.SetLineJoin(LineJoinRound);
+        const float d = g_menuFold ? 1.0f : -1.0f;  // It points to where the signs come out.
+        for (float o : {-2.6f, 2.6f}) {
+            const PointF a[] = {{(cx + o + d * 2) * s, (cy - 4.2f) * s},
+                                {(cx + o - d * 2) * s, cy * s},
+                                {(cx + o + d * 2) * s, (cy + 4.2f) * s}};
+            g.DrawLines(&pen, a, 3);
+        }
     }
     t_light = ink;
+    if (g_showBorders) {
+        Pen line(LightNow() ? Color(120, 0, 0, 0) : Color(130, 255, 255, 255), std::max(1.0f, s * 0.8f));
+        for (WHot const& h : *hot) {
+            GraphicsPath p;
+            WRounded(p, RectF((h.r.X + 1.5f) * s, 2 * s, (h.r.Width - 3) * s, (hDip - 4) * s),
+                     (hDip - 4) / 2 * s);
+            g.DrawPath(&line, &p);
+        }
+    }
     if (!leo) {
         WHighlight(w, *hot, hover);
     }
@@ -9096,7 +9346,7 @@ bool RenderSpotlight(float s, std::vector<WHot>* hot, int hover, ClockImage* out
     } else {
         WGlyph(w, 0xE721, P + 22, P + kSpotH / 2, 13, kWDim);
     }
-    WText(w, siriOn ? Tr(L"Ask or search", L"Tanya atau cari") : Tr(L"Search", L"Cari"), P + 40, P,
+    WText(w, siriOn ? g_macStyle == 0 ? Tr(L"Search or Ask", L"Cari atau Tanya") : Tr(L"Ask or search", L"Tanya atau cari") : Tr(L"Search", L"Cari"), P + 40, P,
           kSpotW - 56, kSpotH, 12.5f, FontStyleRegular, kWDim);
     if (siriOn) {
         WGlyph(w, 0xE720, P + kSpotW - 24, P + kSpotH / 2, 13, kWDim);
@@ -9550,11 +9800,19 @@ void UpdateWidgets(WidgetsState* ws, bool force) {
     // Top bar.
     {
         CheckActiveAppGone();
-        WCHAR k[400];
+        WCHAR k[480];
         swprintf_s(k, L"%s%u-%u-%u %u:%u|h%d|%s|%d|u%d%d|p%d%d|%s", common, now.wYear,
                    now.wMonth, now.wDay, now.wHour, now.wMinute, ws->hover[2],
                    g_menuApp.c_str(), g_menuOnDesktop, lv.updates, lv.reboot, lv.mic, lv.cam,
                    lv.lang.c_str());
+        if (g_macStyle == 0) {  // What macOS 27 shows there; the bars move once a second.
+            const CcMedia m = CurrentCcMedia();
+            const bool plays = g_liveMusic && m.has && m.playing;
+            const size_t n = wcslen(k);
+            swprintf_s(k + n, ARRAYSIZE(k) - n, L"|g%d%d|t%d|m%d%llu", lv.wired, g_menuFold,
+                       g_liveTimer ? MenuTimerSeconds() : 0, plays && m.art,
+                       plays ? nowTick / 1000 : 0);
+        }
         if (force || ws->topKey != k) {
             ClockImage img;
             if (RenderTopBar(st, lv, now, mon.right - mon.left, s, &ws->hot[2], ws->hover[2],
@@ -9858,9 +10116,11 @@ struct SpotApp {
 };
 
 struct SpotRow {
-    int kind = 0;  // 0 app, 1 web, 2 files.
+    // 0 app, 1 web, 2 files, 3 a file, 4 an action, 5 ask Siri, 6 copied text; 11 to 14 open a category.
+    int kind = 0;
     std::wstring title, sub, target;
 };
+enum { kCatNone, kCatApps, kCatFiles, kCatActions, kCatClips };
 
 // A Siri-style command understood in the Spotlight field (see SiriParse).
 enum SiriKind {
@@ -9910,8 +10170,117 @@ struct SpotState {
     std::vector<SpotApp> apps;
     ULONGLONG appsTick = 0;
     std::unordered_map<std::wstring, std::shared_ptr<HdIcon>> icons;
+    // Golden Gate: the categories under the field.
+    int cat = kCatNone, appKind = 0, top = 0, wheel = 0;  // top: the first row (or line of icons) shown.
+    bool cats = false;      // The categories are out.
+    POINT seen{};           // Where the pointer was when it opened.
+    HWND before = nullptr;  // The window that was in front, for pasting.
 };
 SpotState g_spot;
+
+// "Search or Ask" of macOS 27: questions go to our Siri app.
+bool SpotGate() {
+    return g_macStyle == 0;
+}
+bool SpotSiri() {
+    static const bool there = GetFileAttributesW((MacDir() + L"Siri.exe").c_str()) != INVALID_FILE_ATTRIBUTES;
+    return SpotGate() && there && SiriOn();
+}
+
+// Copied texts of the last hours, in memory only. What a password manager marks as
+// private is left out.
+struct ClipItem {
+    std::wstring text;
+    ULONGLONG at = 0;
+};
+[[clang::no_destroy]] std::deque<ClipItem> g_clips;
+const wchar_t kClipClass[] = L"WindhawkMacTahoeClip";
+HWND g_clipWnd = nullptr;
+
+void ClipTidy() {
+    int keep = 480;  // Minutes: 30, 480 or 10080.
+    OwnSetting(L"clipKeep", &keep);
+    const ULONGLONG now = GetTickCount64();
+    std::erase_if(g_clips, [&](ClipItem const& c) { return now - c.at > (ULONGLONG)std::max(1, keep) * 60000; });
+}
+std::wstring ClipText(HWND owner) {
+    std::wstring t;
+    if (!OpenClipboard(owner)) {
+        return t;
+    }
+    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+        if (auto* p = (PCWSTR)GlobalLock(h)) {
+            t.assign(p, wcsnlen(p, std::min<size_t>(GlobalSize(h) / 2, 20000)));
+            GlobalUnlock(h);
+        }
+    }
+    CloseClipboard();
+    return t;
+}
+bool ClipPrivate(HWND owner) {
+    static const UINT no = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"),
+                      ignore = RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),
+                      can = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    if (IsClipboardFormatAvailable(no) || IsClipboardFormatAvailable(ignore)) {
+        return true;
+    }
+    bool hidden = false;
+    if (IsClipboardFormatAvailable(can) && OpenClipboard(owner)) {
+        if (HANDLE h = GetClipboardData(can)) {
+            if (auto* p = (DWORD const*)GlobalLock(h)) {
+                hidden = GlobalSize(h) >= 4 && *p == 0;
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+    }
+    return hidden;
+}
+void ClipSet(std::wstring const& t) {
+    const size_t n = (t.size() + 1) * sizeof(wchar_t);
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, n);
+    if (!h) {
+        return;
+    }
+    memcpy(GlobalLock(h), t.c_str(), n);
+    GlobalUnlock(h);
+    if (OpenClipboard(g_clipWnd)) {
+        EmptyClipboard();
+        if (SetClipboardData(CF_UNICODETEXT, h)) {
+            h = nullptr;  // The clipboard owns it now.
+        }
+        CloseClipboard();
+    }
+    if (h) {
+        GlobalFree(h);
+    }
+}
+LRESULT CALLBACK ClipWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CLIPBOARDUPDATE && SpotGate() && !ClipPrivate(hwnd)) {
+        const std::wstring t = ClipText(hwnd);
+        if (t.find_first_not_of(L" \r\n\t") != t.npos) {
+            std::erase_if(g_clips, [&](ClipItem const& c) { return c.text == t; });
+            g_clips.push_front({t, GetTickCount64()});
+            if (g_clips.size() > 50) {
+                g_clips.pop_back();
+            }
+        }
+        ClipTidy();
+        return 0;
+    }
+    if (msg == WM_TIMER) {  // The window from before is in front again: paste.
+        KillTimer(hwnd, wp);
+        INPUT in[4]{};
+        for (int i = 0; i < 4; i++) {
+            in[i].type = INPUT_KEYBOARD;
+            in[i].ki.wVk = i == 0 || i == 3 ? VK_CONTROL : 'V';
+            in[i].ki.dwFlags = i > 1 ? KEYEVENTF_KEYUP : 0;
+        }
+        SendInput(4, in, sizeof(INPUT));
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
 
 std::wstring LowerStr(std::wstring v) {
     for (auto& c : v) {
@@ -9981,12 +10350,130 @@ void SpotLoadApps() {
 }
 
 std::wstring SiriClean(std::wstring q);
+SiriCmd SiriParse(std::wstring const& query);
+std::wstring MacamFile(PCWSTR name);
+std::vector<std::vector<std::wstring>> ReadRows(std::wstring const& path);
+void LpPick(std::wstring const& lq, int kind, std::vector<int>& out);
+
+// What a category shows, narrowed down by the words in the field.
+void SpotCatRows() {
+    const std::wstring lq = LowerStr(g_spot.query);
+    auto add = [&](int kind, std::wstring title, std::wstring sub, std::wstring target) {
+        if (lq.empty() || LowerStr(title).find(lq) != std::wstring::npos) {
+            g_spot.rows.push_back({kind, std::move(title), std::move(sub), std::move(target)});
+        }
+    };
+    if (g_spot.cat == kCatApps) {
+        std::vector<int> l;
+        LpPick(lq, g_spot.appKind, l);
+        for (int i : l) {
+            g_spot.rows.push_back({0, g_spot.apps[i].name, L"", g_spot.apps[i].target});
+        }
+    } else if (g_spot.cat == kCatFiles) {
+        const std::wstring dir = KnownDir(FOLDERID_Recent) + L"\\";
+        WIN32_FIND_DATAW fd;
+        std::vector<std::pair<ULONGLONG, std::wstring>> found;
+        HANDLE h = FindFirstFileW((dir + L"*.lnk").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                found.push_back({FtToU64(fd.ftLastWriteTime), fd.cFileName});
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        std::sort(found.rbegin(), found.rend());
+        for (auto const& [at, name] : found) {
+            const std::wstring bare = name.substr(0, name.size() - 4);
+            if (bare.find(L'.') == bare.npos || g_spot.rows.size() >= 40) {
+                continue;  // A folder or a page of Windows' settings.
+            }
+            FILETIME ft{(DWORD)at, (DWORD)(at >> 32)}, local;
+            SYSTEMTIME st{};
+            FileTimeToLocalFileTime(&ft, &local);
+            FileTimeToSystemTime(&local, &st);
+            WCHAR day[40] = L"";
+            GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, L"d MMM", day, 40, nullptr);
+            add(3, bare, day, dir + name);
+        }
+    } else if (g_spot.cat == kCatActions) {
+        for (auto const& r : ReadRows(MacamFile(L"shortcuts.txt"))) {
+            if (r.size() > 2 && r[0] == L"cut") {
+                add(4, r[2], Tr(L"Shortcut", L"Pintasan"), L"run:" + r[1]);
+            }
+        }
+        const std::pair<PCWSTR, PCWSTR> own[] = {
+            {Tr(L"Take Screenshot", L"Ambil Tangkapan Layar"), L"screenshot"},
+            {Tr(L"Turn On Dark Mode", L"Nyalakan Mode Gelap"), L"mode gelap"},
+            {Tr(L"Turn On Light Mode", L"Nyalakan Mode Terang"), L"mode terang"},
+            {Tr(L"Start a 5\u2011Minute Timer", L"Mulai Timer 5 Menit"), L"timer 5 menit"},
+            {Tr(L"Play Music", L"Putar Musik"), L"putar musik"},
+            {Tr(L"Next Song", L"Lagu Berikutnya"), L"lagu berikutnya"},
+            {Tr(L"Open Launchpad", L"Buka Launchpad"), L"launchpad"},
+            {Tr(L"Open Mission Control", L"Buka Mission Control"), L"mission control"},
+            {Tr(L"Turn Off Wi\u2011Fi", L"Matikan Wi\u2011Fi"), L"matikan wifi"},
+            {Tr(L"Turn On Wi\u2011Fi", L"Nyalakan Wi\u2011Fi"), L"nyalakan wifi"},
+            {Tr(L"Turn On Bluetooth", L"Nyalakan Bluetooth"), L"nyalakan bluetooth"},
+            {Tr(L"Lock the Screen", L"Kunci Layar"), L"kunci layar"}};
+        add(4, Tr(L"Show Windows of This App", L"Lihat Jendela Aplikasi Ini"), L"macOS", L"!expose");
+        for (auto const& [title, words] : own) {
+            if (SiriParse(words).kind) {
+                add(4, title, L"macOS", words);
+            }
+        }
+    } else if (g_spot.cat == kCatClips) {
+        ClipTidy();
+        const ULONGLONG now = GetTickCount64();
+        for (auto const& c : g_clips) {
+            std::wstring one;
+            for (wchar_t ch : c.text.substr(0, 200)) {
+                if (!iswspace(ch)) {
+                    one += ch;
+                } else if (!one.empty() && one.back() != L' ') {
+                    one += L' ';
+                }
+            }
+            const int min = (int)((now - c.at) / 60000);
+            const std::wstring ago = min < 1 ? Tr(L"now", L"baru saja")
+                                     : min < 60 ? std::to_wstring(min) + Tr(L" min ago", L" mnt lalu")
+                                                : std::to_wstring(min / 60) + Tr(L" h ago", L" jam lalu");
+            add(6, one, ago, c.text);
+        }
+    }
+}
+
+// A question or a longer sentence is meant for Siri, not for a search.
+bool SpotAsks(std::wstring const& raw) {
+    const std::wstring q = LowerStr(raw);
+    if (q.find(L'?') != q.npos) {
+        return true;
+    }
+    static const PCWSTR kStart[] = {L"what ", L"who ", L"why ", L"how ", L"when ", L"where ", L"which ", L"can you ",
+                                    L"apa ", L"apakah ", L"siapa ", L"kenapa ", L"mengapa ", L"bagaimana ", L"gimana ",
+                                    L"kapan ", L"dimana ", L"di mana ", L"berapa ", L"tolong ", L"buatkan ", L"jelaskan "};
+    for (PCWSTR s : kStart) {
+        if (q.starts_with(s)) {
+            return true;
+        }
+    }
+    return std::count(q.begin(), q.end(), L' ') >= 3;
+}
 
 void SpotFindRows() {
     g_spot.rows.clear();
     g_spot.sel = 0;
+    g_spot.top = 0;
+    if (SpotGate() && g_spot.cat) {
+        SpotCatRows();
+        return;
+    }
     std::wstring q = SiriClean(g_spot.query);  // "Spotify." from voice typing finds Spotify
     if (q.empty()) {
+        if (SpotGate() && g_spot.cats && g_spot.query.empty()) {
+            g_spot.sel = -1;
+            g_spot.rows = {{10 + kCatApps, Tr(L"Applications", L"Aplikasi"), L"Ctrl+1", L""},
+                           {10 + kCatFiles, Tr(L"Files", L"File"), L"Ctrl+2", L""},
+                           {10 + kCatActions, Tr(L"Actions", L"Tindakan"), L"Ctrl+3", L""},
+                           {10 + kCatClips, Tr(L"Clipboard", L"Papan Klip"), L"Ctrl+4", L""}};
+        }
         return;
     }
     const std::wstring lq = LowerStr(q);
@@ -10020,6 +10507,12 @@ void SpotFindRows() {
         r.sub = Tr(L"Application", L"Aplikasi");
         r.target = f.second->target;
         g_spot.rows.push_back(std::move(r));
+    }
+    if (SpotSiri()) {
+        // "Ask Siri" is first for a question, or when no app has that name.
+        SpotRow ask{5, g_spot.query, Tr(L"Ask Siri", L"Tanya Siri"), g_spot.query};
+        const bool first = SpotAsks(g_spot.query) || g_spot.rows.empty();
+        g_spot.rows.insert(first ? g_spot.rows.begin() : g_spot.rows.end(), std::move(ask));
     }
     SpotRow web;
     web.kind = 1;
@@ -10071,13 +10564,41 @@ void CloseSpotlight() {
     }
 }
 
+void SiriRun(SiriCmd const& c);
+void SpotOpenCat(int cat);
+void OpenExpose(HWND front);
+
 void SpotLaunch(int i) {
     if (i < 0 || i >= (int)g_spot.rows.size()) {
         return;
     }
     SpotRow r = g_spot.rows[i];
+    if (r.kind > 10) {
+        SpotOpenCat(r.kind - 10);
+        return;
+    }
+    const HWND before = g_spot.before;
     CloseSpotlight();
-    if (r.kind == 0) {
+    if (r.kind == 3) {
+        ShellExecuteW(nullptr, L"open", r.target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (r.kind == 4 && r.target.starts_with(L"run:")) {
+        OpenMacApp(L"Shortcuts.exe", r.target);
+    } else if (r.kind == 4 && r.target == L"!expose") {
+        OpenExpose(before);
+    } else if (r.kind == 4) {
+        SiriRun(SiriParse(r.target));
+    } else if (r.kind == 5) {
+        std::wstring q = r.target;
+        std::replace(q.begin(), q.end(), L'"', L'\'');
+        std::replace(q.begin(), q.end(), L'\\', L'/');  // Neither may end the argument early.
+        OpenMacApp(L"Siri.exe", L"panel:" + q);
+    } else if (r.kind == 6) {
+        ClipSet(r.target);
+        if (IsWindow(before) && g_clipWnd) {
+            SetForegroundWindow(before);
+            SetTimer(g_clipWnd, 1, 140, nullptr);
+        }
+    } else if (r.kind == 0) {
         std::wstring arg = L"shell:AppsFolder\\" + r.target;
         LaunchAppArg(arg);
     } else if (r.kind == 1) {
@@ -11305,6 +11826,8 @@ void SpotWarm() {
 }
 
 const float kSiriReplyH = 74;
+const PCWSTR kLpKindNames[] = {L"All", L"Productivity", L"Creativity", L"Developer Tools", L"Entertainment",
+                               L"Social", L"Games", L"Utilities", L"Other"};
 
 // shortcut: lines guessed from the length (~6.4 px a character at 13 px); measure if it clips.
 int SpotAnswerLines() {
@@ -11322,8 +11845,43 @@ float SpotTop() {
     return kSpotFieldH + (SpotSplit() ? 8 : 0);
 }
 
+const int kSpotCols = 5;
+const float kSpotCellH = 82, kSpotTabsH = 56;
+bool SpotGrid() {
+    return SpotGate() && g_spot.cat == kCatApps;
+}
+// Rows on show at once; the rest comes by scrolling.
+int SpotShown() {
+    const int max = g_spot.cat ? 7 : 9;
+    return std::clamp((int)g_spot.rows.size() - g_spot.top, 0, max);
+}
+int SpotLines() {
+    return ((int)g_spot.rows.size() + kSpotCols - 1) / kSpotCols;
+}
+// Where the kinds of apps stand, in two lines above the icons.
+std::vector<Gdiplus::RectF> SpotTabs() {
+    std::vector<Gdiplus::RectF> l;
+    float x = kShadowPad + 12, y = kShadowPad + SpotTop() + 8;
+    for (auto const& k : kLpKindNames) {
+        const float w = 16 + wcslen(k) * 5.6f;
+        if (x + w > kShadowPad + kSpotPanelW - 10) {
+            x = kShadowPad + 12;
+            y += 24;
+        }
+        l.push_back({x, y, w, 20});
+        x += w + 4;
+    }
+    return l;
+}
+
 float SpotPanelH() {
     float h = SpotTop();
+    if (SpotGrid()) {
+        return h + kSpotTabsH + 3 * kSpotCellH + 8;
+    }
+    if (g_spot.cat && g_spot.rows.empty()) {
+        return h + 64;
+    }
     if (!g_spot.answer.empty() && !g_spot.voice) {
         return h + 18 + SpotAnswerLines() * 19 + 16;
     }
@@ -11331,15 +11889,52 @@ float SpotPanelH() {
         return h + kSiriReplyH;
     }
     if (!g_spot.rows.empty()) {
-        h += 8 + g_spot.rows.size() * kSpotRowH + 8;
+        h += 8 + SpotShown() * kSpotRowH + 8;
     }
     return h;
 }
 
+// An app's logo, `d` wide round (cx, cy).
+bool SpotLogo(Gdiplus::Graphics& g, float s, std::wstring const& target, float cx, float cy, float d) {
+    using namespace Gdiplus;
+    auto ic = SpotIcon(target);
+    if (!ic || ic->failed || ic->w <= 0) {
+        return false;
+    }
+    Bitmap ib(ic->w, ic->h, ic->w * 4, PixelFormat32bppPARGB, (BYTE*)ic->px.data());
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    g.DrawImage(&ib, RectF((cx - d / 2) * s, (cy - d / 2) * s, d * s, d * s));
+    return true;
+}
+wchar_t SpotSign(int kind) {
+    switch (kind) {
+        case 1: return 0xE774;
+        case 2: return 0xE8B7;
+        case 3: return 0xE8A5;
+        case 4: return 0xE945;
+        case 6: return 0xE77F;
+        case 10 + kCatApps: return 0xE71D;
+        case 10 + kCatFiles: return 0xE8A5;
+        case 10 + kCatActions: return 0xE945;
+        case 10 + kCatClips: return 0xE77F;
+    }
+    return 0xE71D;
+}
+
+bool SpotDraw(ClockImage* img, std::vector<Gdiplus::RectF>* boxes);
 void SpotRender() {
     if (!g_spot.hwnd) {
         return;
     }
+    ClockImage img;
+    std::vector<Gdiplus::RectF> glass;
+    if (SpotDraw(&img, &glass)) {
+        ShowWidgetImage(g_spot.hwnd, img, g_spot.pos);
+        SetGlassOver(kOverSpot, g_spot.pos, g_spot.s, glass, kSpotFieldH / 2);
+    }
+}
+
+bool SpotDraw(ClockImage* img, std::vector<Gdiplus::RectF>* boxes) {
     using namespace Gdiplus;
     WidgetTheme wt(true);
     const float s = g_spot.s, P = kShadowPad;
@@ -11371,6 +11966,8 @@ void SpotRender() {
         Pen pen(&gb, 2 * s);
         g.DrawPath(&pen, &rim);
         SiriOrb(w, P + 22, P + kSpotFieldH / 2, 20, phase);
+    } else if (g_spot.cat) {
+        WGlyph(w, SpotSign(10 + g_spot.cat), P + 22, P + kSpotFieldH / 2, 13, kWWhite);
     } else if (SiriOn()) {
         SiriOrb(w, P + 22, P + kSpotFieldH / 2, 20, phase);
     } else {
@@ -11394,8 +11991,13 @@ void SpotRender() {
         WText(w, say, tx, P, tw, kSpotFieldH, 12.5f, FontStyleRegular,
               g_spot.voice <= 2 || g_spot.voice == 5 ? kWWhite : kWDim);
     } else if (g_spot.query.empty()) {
-        WText(w, Tr(L"Ask or search", L"Tanya atau cari"), tx, P, tw, kSpotFieldH,
-              12.5f, FontStyleRegular, kWFaint);
+        PCWSTR hint = g_spot.cat == kCatApps      ? Tr(L"Search Applications", L"Cari Aplikasi")
+                      : g_spot.cat == kCatFiles   ? Tr(L"Search Files", L"Cari File")
+                      : g_spot.cat == kCatActions ? Tr(L"Search Actions", L"Cari Tindakan")
+                      : g_spot.cat == kCatClips   ? Tr(L"Search Clipboard", L"Cari Papan Klip")
+                      : SpotGate()                ? Tr(L"Search or Ask", L"Cari atau Tanya")
+                                                  : Tr(L"Ask or search", L"Tanya atau cari");
+        WText(w, hint, tx, P, tw, kSpotFieldH, 12.5f, FontStyleRegular, kWFaint);
     } else {
         WText(w, g_spot.query.c_str(), tx, P, tw, kSpotFieldH, 12.5f, FontStyleRegular, kWWhite);
     }
@@ -11459,12 +12061,40 @@ void SpotRender() {
         }
     }
     // Results.
-    if (!siri && !g_spot.rows.empty()) {
+    if (!siri && g_spot.cat && g_spot.rows.empty() && g_spot.answer.empty()) {
+        WText(w, g_spot.cat == kCatClips ? Tr(L"Nothing copied yet", L"Belum ada yang disalin") : Tr(L"No Results", L"Tidak ada hasil"),
+              P + 20, P + SpotTop() + (SpotGrid() ? kSpotTabsH + 60 : 0), kSpotPanelW - 40, 60, 12.5f, FontStyleRegular, kWDim, 1);
+    }
+    if (!siri && SpotGrid()) {
+        const auto tabs = SpotTabs();
+        for (size_t i = 0; i < tabs.size(); i++) {
+            auto const& r = tabs[i];
+            const bool on = (int)i == g_spot.appKind;
+            WFill(w, r.X, r.Y, r.Width, r.Height, 10, on ? WTint(80) : WTint(24));
+            WText(w, kLpKindNames[i], r.X, r.Y, r.Width, r.Height, 9.5f, FontStyleRegular, on ? Color(kWWhite) : Color(kWDim), 1);
+        }
+        const float cw = (kSpotPanelW - 16) / kSpotCols, y0 = P + SpotTop() + kSpotTabsH;
+        for (int i = 0; i < 3 * kSpotCols; i++) {
+            const int n = g_spot.top * kSpotCols + i;
+            if (n >= (int)g_spot.rows.size()) {
+                break;
+            }
+            auto const& r = g_spot.rows[n];
+            const float x = P + 8 + (i % kSpotCols) * cw, y = y0 + (i / kSpotCols) * kSpotCellH;
+            if (n == g_spot.hover || (n == g_spot.sel && !g_spot.query.empty())) {
+                WFill(w, x + 2, y, cw - 4, kSpotCellH - 4, 12, WTint(n == g_spot.sel && !g_spot.query.empty() ? 70 : 34));
+            }
+            if (!SpotLogo(g, s, r.target, x + cw / 2, y + 30, 44)) {
+                WGlyph(w, 0xE71D, x + cw / 2, y + 30, 26, kWWhite);
+            }
+            WText(w, r.title.c_str(), x + 3, y + 54, cw - 6, 18, 9.5f, FontStyleRegular, kWWhite, 1);
+        }
+    } else if (!siri && !g_spot.rows.empty()) {
         if (!SpotSplit()) {
             WFill(w, P + 16, P + kSpotFieldH, kSpotPanelW - 32, 1, 0, WTint(40));
         }
         float y = P + SpotTop() + 8;
-        for (int i = 0; i < (int)g_spot.rows.size(); i++, y += kSpotRowH) {
+        for (int i = g_spot.top; i < g_spot.top + SpotShown(); i++, y += kSpotRowH) {
             auto const& r = g_spot.rows[i];
             const bool pick = i == g_spot.sel;
             const Color white(255, 255, 255, 255);
@@ -11481,18 +12111,13 @@ void SpotRender() {
             const float icx = P + 30, icy = y + kSpotRowH / 2;
             bool drawn = false;
             if (r.kind == 0) {
-                auto ic = SpotIcon(r.target);
-                if (ic && !ic->failed && ic->w > 0) {
-                    Bitmap ib(ic->w, ic->h, ic->w * 4, PixelFormat32bppPARGB,
-                              (BYTE*)ic->px.data());
-                    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-                    g.DrawImage(&ib, RectF((icx - 13) * s, (icy - 13) * s, 26 * s, 26 * s));
-                    drawn = true;
-                }
+                drawn = SpotLogo(g, s, r.target, icx, icy, 26);
+            } else if (r.kind == 5) {
+                SiriOrb(w, icx, icy, 22, phase);
+                drawn = true;
             }
             if (!drawn) {
-                wchar_t gl = r.kind == 1 ? 0xE774 : r.kind == 2 ? 0xE8B7 : 0xE71D;
-                WGlyph(w, gl, icx, icy, 14, pick ? white : Color(kWWhite));
+                WGlyph(w, SpotSign(r.kind), icx, icy, 14, pick ? white : Color(kWWhite));
             }
             WText(w, r.title.c_str(), P + 52, y, kSpotPanelW - 52 - 104, kSpotRowH, 12,
                   FontStyleRegular, pick ? white : Color(kWWhite));
@@ -11500,11 +12125,8 @@ void SpotRender() {
                   FontStyleRegular, pick ? white : Color(kWDim), 2);
         }
     }
-    ClockImage img;
-    if (WidgetToImage(bmp.get(), &img)) {
-        ShowWidgetImage(g_spot.hwnd, img, g_spot.pos);
-        SetGlassOver(kOverSpot, g_spot.pos, s, glass, kSpotFieldH / 2);
-    }
+    *boxes = glass;
+    return WidgetToImage(bmp.get(), img);
 }
 
 int SpotRowAt(LPARAM lp) {
@@ -11513,23 +12135,57 @@ int SpotRowAt(LPARAM lp) {
     if (x < P + 8 || x > P + kSpotPanelW - 8) {
         return -1;
     }
+    if (SpotGrid()) {
+        const float y0 = P + SpotTop() + kSpotTabsH, cw = (kSpotPanelW - 16) / kSpotCols;
+        if (y < y0 || y >= y0 + 3 * kSpotCellH) {
+            return -1;
+        }
+        const int n = (g_spot.top + (int)((y - y0) / kSpotCellH)) * kSpotCols +
+                      std::min(kSpotCols - 1, (int)((x - P - 8) / cw));
+        return n < (int)g_spot.rows.size() ? n : -1;
+    }
     float top = P + SpotTop() + 8;
     if (y < top) {
         return -1;
     }
     int i = (int)((y - top) / kSpotRowH);
-    return i < (int)g_spot.rows.size() ? i : -1;
+    return i < SpotShown() ? g_spot.top + i : -1;
+}
+
+// Down by `lines` (up when negative), as far as there is something.
+void SpotScroll(int lines) {
+    const int max = SpotGrid() ? SpotLines() - 3 : (int)g_spot.rows.size() - (g_spot.cat ? 7 : 9);
+    const int to = std::clamp(g_spot.top + lines, 0, std::max(0, max));
+    if (to != g_spot.top) {
+        g_spot.top = to;
+        g_spot.hover = -1;
+        SpotRender();
+    }
+}
+// The chosen row stays in sight.
+void SpotFollow() {
+    const int line = SpotGrid() ? std::max(0, g_spot.sel) / kSpotCols : std::max(0, g_spot.sel), n = SpotGrid() ? 3 : g_spot.cat ? 7 : 9;
+    g_spot.top = std::clamp(g_spot.top, std::max(0, line - n + 1), line);
 }
 
 void SpotQueryChanged() {
     g_spot.answer.clear();
     SpotFindRows();
-    g_spot.siri = SiriParse(g_spot.query);
+    g_spot.siri = g_spot.cat ? SiriCmd{} : SiriParse(g_spot.query);
     g_spot.siriRun = 0;
     g_spot.hover = -1;
     g_spot.caret = true;
     SetTimer(g_spot.hwnd, 1, 530, nullptr);
     SpotRender();
+}
+
+void SpotOpenCat(int cat) {
+    g_spot.cat = cat;
+    g_spot.cats = true;
+    g_spot.appKind = 0;
+    g_spot.voice = 0;
+    g_spot.query.clear();
+    SpotQueryChanged();
 }
 
 // The mic: voice\dock_voice.py (in the background, with Whisper) records one command and
@@ -11648,6 +12304,13 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 KillTimer(hwnd, 3);
                 g_spot.voice = 0;
                 SpotRender();
+            } else if (hwnd == g_spot.hwnd && wp == 6) {  // The categories come out by themselves.
+                KillTimer(hwnd, 6);
+                if (!g_spot.cats && g_spot.query.empty() && !g_spot.voice && g_spot.answer.empty()) {
+                    g_spot.cats = true;
+                    SpotFindRows();
+                    SpotRender();
+                }
             } else if (hwnd == g_spot.hwnd && wp == 5) {
                 KillTimer(hwnd, 5);
                 if (g_spot.voice == 5) {
@@ -11722,9 +12385,30 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (hwnd != g_spot.hwnd) {
                 break;
             }
+            if (SpotGate() && GetKeyState(VK_CONTROL) < 0 && wp >= '1' && wp <= '4') {
+                SpotOpenCat((int)wp - '0');
+                return 0;
+            }
+            if (SpotGate() && g_spot.rows.empty() && !g_spot.cat && g_spot.query.empty() && !g_spot.voice &&
+                g_spot.answer.empty() && (wp == VK_DOWN || wp == VK_TAB)) {
+                g_spot.cats = true;
+                SpotFindRows();
+            }
+            if (SpotGrid() && !g_spot.rows.empty() &&
+                (wp == VK_LEFT || wp == VK_RIGHT || wp == VK_UP || wp == VK_DOWN)) {
+                const int d = wp == VK_LEFT ? -1 : wp == VK_RIGHT ? 1 : wp == VK_UP ? -kSpotCols : kSpotCols;
+                g_spot.sel = g_spot.hover = std::clamp(std::max(0, g_spot.hover >= 0 ? g_spot.hover : g_spot.sel - (g_spot.sel ? 0 : d)) + d, 0,
+                                                       (int)g_spot.rows.size() - 1);
+                SpotFollow();
+                SpotRender();
+                return 0;
+            }
             switch (wp) {
                 case VK_ESCAPE:
-                    if (g_spot.query.empty()) {
+                    if (g_spot.query.empty() && g_spot.cat) {  // One step back.
+                        g_spot.cat = kCatNone;
+                        SpotQueryChanged();
+                    } else if (g_spot.query.empty()) {
                         CloseSpotlight();
                     } else {
                         g_spot.query.clear();
@@ -11734,13 +12418,15 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case VK_DOWN:
                     if (!g_spot.rows.empty()) {
                         g_spot.sel = (g_spot.sel + 1) % (int)g_spot.rows.size();
+                        SpotFollow();
                         SpotRender();
                     }
                     return 0;
                 case VK_UP:
                     if (!g_spot.rows.empty()) {
-                        g_spot.sel = (g_spot.sel + (int)g_spot.rows.size() - 1) %
+                        g_spot.sel = (std::max(0, g_spot.sel) + (int)g_spot.rows.size() - 1) %
                                      (int)g_spot.rows.size();
+                        SpotFollow();
                         SpotRender();
                     }
                     return 0;
@@ -11754,7 +12440,7 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     } else if (g_spot.voice == 5) {
                         return 0;  // Already asking.
                     } else if (g_spot.sel >= 0 && g_spot.sel < (int)g_spot.rows.size() &&
-                               g_spot.rows[g_spot.sel].kind == 1 && SpotAsk()) {
+                               g_spot.rows[g_spot.sel].kind == 1 && !SpotSiri() && SpotAsk()) {
                         return 0;
                     } else {
                         SpotLaunch(g_spot.sel);
@@ -11768,7 +12454,9 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             g_spot.voice = 0;  // Typing takes over from the recorder.
             if (wp == 8) {  // Backspace (Ctrl+Backspace: everything).
-                if (GetKeyState(VK_CONTROL) < 0) {
+                if (g_spot.query.empty()) {
+                    g_spot.cat = kCatNone;
+                } else if (GetKeyState(VK_CONTROL) < 0) {
                     g_spot.query.clear();
                 } else if (!g_spot.query.empty()) {
                     g_spot.query.pop_back();
@@ -11816,6 +12504,14 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             if (hwnd == g_spot.hwnd) {
+                POINT c;
+                GetCursorPos(&c);
+                if (SpotGate() && !g_spot.cats && g_spot.query.empty() && !g_spot.voice && g_spot.answer.empty() &&
+                    std::abs(c.x - g_spot.seen.x) + std::abs(c.y - g_spot.seen.y) > 4) {
+                    g_spot.cats = true;
+                    SpotFindRows();
+                    SpotRender();
+                }
                 int i = SpotRowAt(lp);
                 if (i != g_spot.hover) {
                     g_spot.hover = i;
@@ -11835,6 +12531,16 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_CAPTURECHANGED:
             g_spot.grab = false;
             return 0;
+        case WM_MOUSEWHEEL:
+            if (hwnd == g_spot.hwnd) {
+                g_spot.wheel -= GET_WHEEL_DELTA_WPARAM(wp);
+                const int step = WHEEL_DELTA / 2, n = g_spot.wheel / step;
+                g_spot.wheel -= n * step;
+                if (n) {
+                    SpotScroll(SpotGrid() ? (n > 0 ? 1 : -1) : n);
+                }
+            }
+            return 0;
         case WM_LBUTTONUP:
             if (hwnd == g_spot.hwnd) {
                 ReleaseCapture();
@@ -11851,6 +12557,17 @@ LRESULT CALLBACK SpotWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (g_spot.siri.kind && y >= P + kSpotFieldH) {
                     SendMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 0);
                     return 0;
+                }
+                if (SpotGrid()) {
+                    const auto tabs = SpotTabs();
+                    for (size_t t = 0; t < tabs.size(); t++) {
+                        if (tabs[t].Contains(x, y)) {
+                            g_spot.appKind = (int)t;
+                            SpotFindRows();
+                            SpotRender();
+                            return 0;
+                        }
+                    }
                 }
                 int i = SpotRowAt(lp);
                 if (i >= 0) {
@@ -11887,6 +12604,11 @@ void OpenSpotlight() {
         return;
     }
     SpotLoadApps();
+    g_spot.cat = kCatNone;
+    g_spot.cats = false;
+    g_spot.top = g_spot.wheel = 0;
+    g_spot.before = GetForegroundWindow();
+    GetCursorPos(&g_spot.seen);
     g_spot.query.clear();
     g_spot.rows.clear();
     g_spot.siri = SiriCmd{};
@@ -11920,6 +12642,9 @@ void OpenSpotlight() {
     SetForegroundWindow(g_spot.hwnd);
     SetFocus(g_spot.hwnd);
     SetTimer(g_spot.hwnd, 1, 530, nullptr);
+    if (SpotGate()) {
+        SetTimer(g_spot.hwnd, 6, 1500, nullptr);
+    }
 }
 
 // Launchpad and Mission Control: one full-screen window over a blurred,
@@ -11954,7 +12679,7 @@ const LpKind kLpKinds[] = {
     {L"Utilities",
      L"windhawk|fan|fancontrol|virtualbox|avast|settings|calculator|clock|recorder|magnifier|"
      L"narrator|keyboard|security|driver|amd|cleanup|defragment|registry|finder|activity monitor|face id|"
-     L"digital color meter|system information|disk utility|console|screenshot|grapher|font book|"
+     L"digital color meter|system information|disk utility|console|screenshot|grapher|font book|siri|shortcuts|"
      L"image capture|print center|audio midi setup|colorsync utility|voiceover utility|"
      L"bluetooth file exchange|screen sharing|command palette|powertoys|control panel|file explorer|"
      L"event viewer|services|task manager|task scheduler|computer management|performance monitor|"
@@ -11989,6 +12714,7 @@ int LpRank(std::wstring const& name) {
     }
     return ((int)ARRAYSIZE(kLpKinds) - 1) * 256;
 }
+static_assert(ARRAYSIZE(kLpKinds) == ARRAYSIZE(kLpKindNames));
 int LpKindOf(std::wstring const& name) { return LpRank(name) / 256; }
 
 struct OverWin {
@@ -12126,10 +12852,9 @@ bool LpTidyHidden(std::wstring const& n) {
     return false;
 }
 
-void LpFilter() {
-    LpCacheClear();
-    g_over.shown.clear();
-    const std::wstring lq = LowerStr(SiriTrim(g_over.query));
+// The apps of one kind (0: all) with these words in their name, tidied up.
+void LpPick(std::wstring const& lq, int kind, std::vector<int>& out) {
+    out.clear();
     std::unordered_set<std::wstring> seen;
     std::set<std::vector<uint8_t>> logos;
     // Ours first: of two apps with one logo the first is shown.
@@ -12138,7 +12863,7 @@ void LpFilter() {
             auto const& a = g_spot.apps[i];
             if ((a.target.find(L"\\Macam Mac\\") != a.target.npos) != ours ||
                 (!lq.empty() && a.lower.find(lq) == std::wstring::npos) ||
-                (g_over.kind && LpKindOf(a.lower) != g_over.kind) ||
+                (kind && LpKindOf(a.lower) != kind) ||
                 (lq.empty() && LpTidyHidden(a.lower)) || seen.contains(a.lower)) {
                 continue;
             }
@@ -12149,16 +12874,21 @@ void LpFilter() {
                 continue;
             }
             seen.insert(a.lower);
-            g_over.shown.push_back(i);
+            out.push_back(i);
         }
     }
-    std::sort(g_over.shown.begin(), g_over.shown.end());
+    std::sort(out.begin(), out.end());
     if (lq.empty()) {
         // Kind by kind (the order of the pills), and one sort of app together.
-        std::stable_sort(g_over.shown.begin(), g_over.shown.end(), [](int a, int b) {
+        std::stable_sort(out.begin(), out.end(), [](int a, int b) {
             return LpRank(g_spot.apps[a].lower) < LpRank(g_spot.apps[b].lower);
         });
     }
+}
+
+void LpFilter() {
+    LpCacheClear();
+    LpPick(LowerStr(SiriTrim(g_over.query)), g_over.kind, g_over.shown);
     const int per = kLpCols * kLpRows;
     const int pages = std::max(1, ((int)g_over.shown.size() + per - 1) / per);
     g_over.page = std::clamp(g_over.page, 0, pages - 1);
@@ -12230,7 +12960,12 @@ void McLayout() {
     }
 }
 
+DWORD g_exposePid = 0;  // App Exposé: only the windows of this program.
+
 BOOL CALLBACK McEnum(HWND h, LPARAM) {
+    if (DWORD pid = 0; g_exposePid && (GetWindowThreadProcessId(h, &pid), pid != g_exposePid)) {
+        return TRUE;
+    }
     if (!IsWindowVisible(h) || IsIconic(h) || IsCloaked(h) || GetWindow(h, GW_OWNER)) {
         return TRUE;
     }
@@ -13171,6 +13906,13 @@ void OpenLaunchpad() {
 
 void OpenMission() {
     OpenOverlay(kOvMission);
+}
+
+void OpenExpose(HWND front) {
+    g_exposePid = 0;
+    GetWindowThreadProcessId(front, &g_exposePid);
+    OpenOverlay(kOvMission);
+    g_exposePid = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -15213,6 +15955,10 @@ void CALLBACK HotCornerProc(HWND, UINT, UINT_PTR, DWORD) {
         if (qs == QUNS_RUNNING_D3D_FULL_SCREEN || qs == QUNS_PRESENTATION_MODE) {
             return;
         }
+        if (c != 1 && g_macStyle == 0 && GetAsyncKeyState(VK_SHIFT) < 0) {
+            OpenExpose(GetForegroundWindow());  // With Shift: the windows of one app.
+            return;
+        }
         OpenOverlay(c == 1 ? kOvLaunchpad : kOvMission);
     }
 }
@@ -16024,6 +16770,7 @@ std::atomic<bool> g_focusOn{false};
 std::atomic<bool> g_panelBusy{false};
 
 bool TimerRunning() { return g_panel.timerEnd != 0; }
+int NotchTimerSeconds();
 
 // Left on the timer, in seconds.
 int TimerSeconds() {
@@ -16032,6 +16779,21 @@ int TimerSeconds() {
         return g_panel.timerEnd > now ? (int)((g_panel.timerEnd - now + 999) / 1000) : 0;
     }
     return g_panel.timerLeft ? (int)((g_panel.timerLeft + 999) / 1000) : g_panel.timerSet;
+}
+
+int MenuTimerSeconds() {
+    int left = TimerRunning() ? TimerSeconds() : 0;
+    if (const int island = NotchTimerSeconds(); island > 0 && (!left || island < left)) {
+        left = island;
+    }
+    // The Clock app writes when its next timer ends, in seconds since 1970.
+    if (int end = 0; OwnSetting(L"clockTimerEnd", &end) && end) {
+        const long long app = (long long)(DWORD)end - _time64(nullptr);
+        if (app > 0 && app < 86400 * 2 && (!left || app < left)) {
+            left = (int)app;
+        }
+    }
+    return left;
 }
 
 // Windows' Do Not Disturb. No public API: the interface its own quick settings
@@ -18306,6 +19068,21 @@ void RunWidgetAction(int act) {
             if (g_widgets) {
                 UpdateWidgets(g_widgets, true);
             }
+            break;
+        case kActMenuFold: {
+            g_menuFold = !g_menuFold;
+            const DWORD v = g_menuFold;
+            RegSetKeyValueW(HKEY_CURRENT_USER, kOwnKey, L"menuFold", REG_DWORD, &v, sizeof(v));
+            if (g_widgets) {
+                UpdateWidgets(g_widgets, true);
+            }
+            break;
+        }
+        case kActLiveMusic:
+            OpenPopover(kPopCc);  // Its player: back, pause, next.
+            break;
+        case kActLiveTimer:
+            OpenPopover(PanelOf(kActTimer));
             break;
         case kActStart:
             PressKeys({VK_LWIN});
@@ -22387,6 +23164,11 @@ void NotchSetPage(int page) {
     }
 }
 
+int NotchTimerSeconds() {
+    const ULONGLONG now = GetTickCount64();
+    return g_notch.timerEnd > now ? (int)((g_notch.timerEnd - now + 999) / 1000) : 0;
+}
+
 // A live activity is showing in the closed notch (it is wider then).
 bool NotchActivity(NcMedia const& m) {
     const ULONGLONG now = GetTickCount64();
@@ -22998,6 +23780,14 @@ DWORD WINAPI NotifWorker(LPVOID) {
                 continue;
             }
             const std::wstring payload = NfWide(blob(1));
+            // Our Shortcuts app waits for some notifications to start an automation.
+            if (HWND sc = FindWindowW(nullptr, L"MacamShortcutsWatch")) {
+                NotifItem c;
+                NfParse(payload, c);
+                const std::wstring t = (it.aumid + L"\n" + c.title + L"\n" + c.body).substr(0, 1900);
+                COPYDATASTRUCT cd{0x4D44, (DWORD)(t.size() * sizeof(wchar_t)), (void*)t.c_str()};
+                SendMessageTimeoutW(sc, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 500, nullptr);
+            }
             if (payload.find(L"silent=\"true\"") == std::wstring::npos) {
                 g_notifRing = true;
                 posted = true;
@@ -25859,6 +26649,7 @@ void ClockThreadProc() {
     // Spotlight and the menus: registered here, as the thread unregisters
     // them when it ends (settings changes restart it).
     for (auto const& [proc, cls] : {std::pair<WNDPROC, PCWSTR>{SpotWndProc, kSpotClass},
+                                    std::pair<WNDPROC, PCWSTR>{ClipWndProc, kClipClass},
                                     std::pair<WNDPROC, PCWSTR>{PopWndProc, kPopClass},
                                     std::pair<WNDPROC, PCWSTR>{OverWndProc, kOverClass},
                                     std::pair<WNDPROC, PCWSTR>{LockWndProc, kLockClass},
@@ -25878,12 +26669,17 @@ void ClockThreadProc() {
         DiagLog(L"Clock: window failed %u", GetLastError());
         UnregisterClassW(kClockClass, g_hInst);
         UnregisterClassW(kSpotClass, g_hInst);
+        UnregisterClassW(kClipClass, g_hInst);
         UnregisterClassW(kPopClass, g_hInst);
         UnregisterClassW(kOverClass, g_hInst);
         UnregisterClassW(kLockClass, g_hInst);
         UnregisterClassW(kFaceClass, g_hInst);
         UnregisterClassW(kSwitchClass, g_hInst);
         return;
+    }
+    g_clipWnd = CreateWindowExW(0, kClipClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, g_hInst, nullptr);
+    if (g_clipWnd) {
+        AddClipboardFormatListener(g_clipWnd);
     }
     WidgetsState ws;
     if (g_s.desktopWidgets) {
@@ -26044,6 +26840,11 @@ void ClockThreadProc() {
     DestroyNotch();
     CloseSpotlight();
     UnregisterClassW(kSpotClass, g_hInst);
+    if (g_clipWnd) {
+        RemoveClipboardFormatListener(g_clipWnd);
+        DestroyWindow(std::exchange(g_clipWnd, nullptr));
+    }
+    UnregisterClassW(kClipClass, g_hInst);
     ClosePopover();
     UnregisterClassW(kPopClass, g_hInst);
     UnregisterClassW(kWidgetClass, g_hInst);
@@ -26435,6 +27236,8 @@ struct Light : LightLook {
     ULONGLONG settleAt = 0;  // Opened just now: its color still changes until then.
     int misses = 0;
     bool parked = false;     // Minimized: kept ready for when it comes back.
+    int press = -1;          // The circle being pressed, and how far it has grown.
+    float grown = 0, speed = 0;
     bool seen = false;       // The color is really this one's, not remembered.
     bool told = false;       // Buttons placed from Windows' bounds, not hit tests.
 };
@@ -26737,14 +27540,39 @@ void LightImage(Light const& t, LONG_PTR style, ClockImage* img) {
     }
     const Color on[] = {Color(255, 254, 188, 46), Color(255, 40, 200, 64), Color(255, 255, 95, 87)};
     const bool can[] = {(style & WS_MINIMIZEBOX) != 0, (style & WS_MAXIMIZEBOX) != 0, true};
-    const float d = 13.5f * s, cy = t.mac ? H / 2.0f : std::min(H / 2.0f, 22 * s);
+    const float d0 = 13.5f * s, cy = t.mac ? H / 2.0f : std::min(H / 2.0f, 22 * s);
     for (int i = 0; i < 3; i++) {
         if (!has[i]) {
             continue;
         }
         const bool lit = can[i] && (t.active || t.hover);
+        const float d = d0 * (i == t.press && can[i] ? 1 + 0.22f * t.grown : 1);
         SolidBrush b(lit ? on[i] : off);
         g.FillEllipse(&b, at[i] - d / 2, cy - d / 2, d, d);
+        if (g_macStyle == 0) {
+            // macOS 27: a drop of Liquid Glass. Darker towards the rim, light from above
+            // and a glow where it gathers below.
+            GraphicsPath p;
+            p.AddEllipse(at[i] - d / 2, cy - d / 2, d, d);
+            PathGradientBrush deep(&p);
+            INT n = 1;
+            const Color rim(lit ? 105 : 40, lit ? on[i].GetR() / 3 : 0, lit ? on[i].GetG() / 3 : 0, 0);
+            deep.SetCenterColor(Color(0, 0, 0, 0));
+            deep.SetSurroundColors(&rim, &n);
+            deep.SetFocusScales(0.55f, 0.55f);
+            g.FillPath(&deep, &p);
+            GraphicsPath low;
+            low.AddEllipse(at[i] - d * 0.36f, cy + d * 0.02f, d * 0.72f, d * 0.46f);
+            PathGradientBrush glow(&low);
+            const Color none(0, 255, 255, 255);
+            n = 1;
+            glow.SetCenterColor(Color(lit ? 130 : 50, 255, 255, 255));
+            glow.SetSurroundColors(&none, &n);
+            g.FillPath(&glow, &low);
+            LinearGradientBrush top(PointF(0, cy - d * 0.46f), PointF(0, cy + d * 0.02f),
+                                    Color(lit ? 190 : 90, 255, 255, 255), Color(0, 255, 255, 255));
+            g.FillEllipse(&top, at[i] - d * 0.31f, cy - d * 0.44f, d * 0.62f, d * 0.4f);
+        }
         if (g_macStyle == 3) {
             // Leopard: a drop of glass, light above and a glow below.
             LinearGradientBrush gloss(PointF(0, cy - d / 2 - 1), PointF(0, cy + d / 2 + 1), Color(), Color());
@@ -27273,6 +28101,10 @@ LRESULT CALLBACK LightWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_LBUTTONDOWN: {
             down = circle();
             SetCapture(hwnd);
+            if (g_macStyle == 0 && down != 3) {
+                t->press = down;
+                SetTimer(hwnd, 27, 15, nullptr);
+            }
             if (down == 3) {
                 SetForegroundWindow(t->target);
                 POINT pt;
@@ -27294,7 +28126,26 @@ LRESULT CALLBACK LightWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_CAPTURECHANGED:
             down = -1;
             return 0;
+        case WM_TIMER: {
+            // The pressed circle swells and springs back, as glass does.
+            const float to = down == t->press ? 1.0f : 0.0f;
+            t->speed += (to - t->grown) * 0.34f;
+            t->speed *= 0.62f;
+            t->grown += t->speed;
+            if (to == 0 && std::abs(t->grown) < 0.02f && std::abs(t->speed) < 0.02f) {
+                t->grown = t->speed = 0;
+                t->press = -1;
+            }
+            if (t->press < 0 || (to == 1 && std::abs(t->speed) < 0.003f)) {
+                KillTimer(hwnd, 27);
+            }
+            LightDraw(*t);
+            return 0;
+        }
         case WM_LBUTTONUP: {
+            if (t->press >= 0) {
+                SetTimer(hwnd, 27, 15, nullptr);
+            }
             const int was = down;
             const HWND target = t->target;
             ReleaseCapture();

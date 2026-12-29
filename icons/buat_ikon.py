@@ -175,6 +175,7 @@ I["weather"] = icon(["#1f6fe8", "#6cc3ff"], """<circle cx="100" cy="100" r="42" 
 
 I["clock"] = icon(DARK, '<circle cx="128" cy="128" r="92" fill="#fff"/>' + "".join(f'<path d="M128 44v{14 if i % 3 == 0 else 8}" transform="rotate({i * 30} 128 128)" stroke="#1d1d1f" stroke-width="{6 if i % 3 == 0 else 4}" stroke-linecap="round"/>' for i in range(12)) + '<g stroke-linecap="round"><path d="M128 128L92 92" stroke="#1d1d1f" stroke-width="9"/><path d="M128 128L176 84" stroke="#1d1d1f" stroke-width="7"/><path d="M128 146V200" transform="rotate(20 128 128)" stroke="#ff9500" stroke-width="4"/></g><circle cx="128" cy="128" r="7" fill="#ff9500"/>')
 
+I["faceid"] = icon(["#ffffff", "#e9e9ee"], """<g fill="none" stroke="#0a84ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"><path d="M62 96V82a20 20 0 0 1 20-20H96M160 62h14a20 20 0 0 1 20 20V96M194 160v14a20 20 0 0 1-20 20H160M96 194H82a20 20 0 0 1-20-20V160M100 98v14M156 98v14M130 98v34a8 8 0 0 1-8 8h-4M102 162a38 38 0 0 0 52 0"/></g>""")
 I["photobooth"] = icon(["#ff6961", "#c4202b"], """<g filter="SH"><circle cx="128" cy="128" r="74" fill="#2a2a2e"/></g><circle cx="128" cy="128" r="74" fill="none" stroke="#f2f2f5" stroke-width="10"/><circle cx="128" cy="128" r="46" fill="#2f4fb5"/><circle cx="128" cy="128" r="24" fill="#0d1540"/><circle cx="108" cy="108" r="11" fill="#fff" opacity=".85"/>""")
 
 bars = [14, 30, 58, 88, 122, 76, 104, 48, 70, 34, 18]

@@ -17,7 +17,7 @@ using Microsoft.Win32;
 using Windows.Devices.Radios;
 using DS = Dock;
 
-static class Pages
+static partial class Pages
 {
     public const string Pers = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", Cur = @"HKCU\Software\Microsoft\Windows\CurrentVersion", Desk = @"HKCU\Control Panel\Desktop", NT = @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     public static readonly List<Pg> All = new List<Pg>();
@@ -75,6 +75,7 @@ static class Pages
         P("transfer", "Transfer or Reset", 0xE72C, U.Gray, 0, () => U.Page(U.Group(U.Link("Recovery and Reset", "ms-settings:recovery", 0, 0, "Windows asks again before anything is erased."), U.Link("Windows Backup", "ms-settings:backup"))), "recovery erase", "general");
         P("network.detail", "Details", 0, 0, 0, () => NetDetail(net), "", "network");
         P("wifi.known", "Known Networks", 0, 0, 0, Known, "saved forget", "wifi");
+        P("a11y.captions", "Subtitles & Captioning", 0xE7F0, U.Dark, 0, Subtitles, "subtitles captions generated muted translate", "accessibility"); P("keyboard.text", "Text Replacements", 0xE765, U.Gray, 0, Replacements, "text replacement shortcut espanso", "keyboard");
         P("a11y.display", "Display", 0xE7F4, U.Blue, 0, AccDisplay, "transparency motion contrast color filter text size cursor", "accessibility");
         P("a11y.audio", "Audio", 0xE767, U.Blue, 0, () => U.Page(U.Group(U.Toggle("Play stereo audio as mono", Reg.Int(@"HKCU\Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", 0) != 0, v => { Reg.Set(@"HKCU\Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", v ? 1 : 0); }, "Starts with the next sound device change or sign-in."), U.Link("Captions", "ms-settings:easeofaccess-closedcaptioning"))), "mono captions", "accessibility");
         foreach (var c in Caps) { var x = c; P("privacy." + x.Key, x.Name, x.Glyph, x.Color, 0, () => CapPage(x), "permission apps", "privacy"); }
@@ -203,7 +204,7 @@ static class Pages
         var plans = Power.Plans(); var act = Power.Active;
         return U.Page(has ? U.Group(U.Val("Battery level", pct + "%" + (Power.OnAc ? (pct > 98 ? " – Charged" : " – Power adapter") : "")), U.Later("Battery health", () => { var r = global::Windows.Devices.Power.Battery.AggregateBattery.GetReport(); double f = r.FullChargeCapacityInMilliwattHours ?? 0, d = r.DesignCapacityInMilliwattHours ?? 0; return d <= 0 ? "Unknown" : Math.Round(100 * f / d) + "% of its original capacity"; }),
                 s.BatteryLifeRemaining > 0 ? U.Val("Time remaining", s.BatteryLifeRemaining / 3600 + ":" + (s.BatteryLifeRemaining / 60 % 60).ToString("00")) : null) : null,
-            U.Head("Energy Mode"), U.Group(U.Popup("Power plan", plans.Select(p => p.Value), plans.FindIndex(p => p.Key == act), i => { Power.Active = plans[i].Key; App.Win.Refresh(); }, "“Performa Maksimal” keeps the processor at full speed.")),
+            has ? U.Head("Battery Usage") : null, has ? Charts() : null, U.Head("Energy Mode"), U.Group(U.Popup("Power plan", plans.Select(p => p.Value), plans.FindIndex(p => p.Key == act), i => { Power.Active = plans[i].Key; App.Win.Refresh(); }, "“Performa Maksimal” keeps the processor at full speed.")),
             has ? U.Head("On Battery") : null, has ? U.Group(Timeout("Turn display off when inactive", Power.ScreenOff, false), Timeout("Sleep when inactive", Power.SleepAfter, false)) : null,
             U.Head("On Power Adapter"), U.Group(Timeout("Turn display off when inactive", Power.ScreenOff, true), Timeout("Sleep when inactive", Power.SleepAfter, true)),
             U.Group(U.Link("Battery usage by app", "ms-settings:batterysaver-usagedetails"), U.Link("Options…", "ms-settings:powersleep")));
@@ -313,13 +314,13 @@ static class Pages
     {
         return U.Page(U.Hero(0xE776, U.Blue, "Accessibility", "Personalize this computer in ways that work best for you with accessibility features for vision, hearing, motor and speech."),
             U.Head("Vision"), U.Group(U.Link("VoiceOver", "ms-settings:easeofaccess-narrator", 0xE8D4, U.Dark, "Narrator"), U.Link("Zoom", "ms-settings:easeofaccess-magnifier", 0xE8A3, U.Dark, "Magnifier"), U.Nav("Display", "a11y.display", 0xE7F4, U.Blue)),
-            U.Head("Hearing"), U.Group(U.Nav("Audio", "a11y.audio", 0xE767, U.Blue), U.Link("Captions", "ms-settings:easeofaccess-closedcaptioning", 0xE7F0, U.Dark)),
+            U.Head("Hearing"), U.Group(U.Nav("Audio", "a11y.audio", 0xE767, U.Blue), U.Nav("Subtitles & Captioning", "a11y.captions", 0xE7F0, U.Dark)),
             U.Head("Motor"), U.Group(U.Link("Voice Control", "ms-settings:easeofaccess-speechrecognition", 0xE720, U.Blue), U.Link("Keyboard", "ms-settings:easeofaccess-keyboard", 0xE765, U.Gray), U.Link("Pointer Control", "ms-settings:easeofaccess-mouse", 0xE962, U.Gray)));
     }
     static UIElement AccDisplay()
     {
         const string cf = @"HKCU\Software\Microsoft\ColorFiltering"; int anim = Win.Get(0x1042);
-        return U.Page(U.Group(U.Toggle("Reduce motion", anim == 0, v => Win.Ok(Win.SystemParametersInfoW(0x1043, 0, (IntPtr)(v ? 0 : 1), 3)), "Fewer animations in windows and menus."), U.Toggle("Reduce transparency", Reg.Int(Pers, "EnableTransparency", 1) == 0, v => { Reg.Set(Pers, "EnableTransparency", v ? 0 : 1); Win.Changed("ImmersiveColorSet"); }), U.Link("Increase contrast", "ms-settings:easeofaccess-highcontrast")),
+        return U.Page(U.Group(U.Toggle("Reduce motion", anim == 0, v => Win.Ok(Win.SystemParametersInfoW(0x1043, 0, (IntPtr)(v ? 0 : 1), 3)), "Fewer animations in windows and menus."), U.Toggle("Reduce transparency", Reg.Int(Pers, "EnableTransparency", 1) == 0, v => { Reg.Set(Pers, "EnableTransparency", v ? 0 : 1); Win.Changed("ImmersiveColorSet"); }), U.Link("Increase contrast", "ms-settings:easeofaccess-highcontrast"), U.Toggle("Show borders", DS.On("showBorders", false), v => { DS.Set("showBorders", v ? 1 : 0); App.Win.Theme(App.Win.IsLight); }, "Clear edges round buttons, fields and the menu bar.")),
             U.Head("Text"), U.Group(U.Link("Text size", "ms-settings:easeofaccess-display")), U.Head("Pointer"), U.Group(U.Link("Pointer size and color", "ms-settings:easeofaccess-mousepointer")),
             U.Head("Color Filters"), U.Group(U.Val("Color filters", Reg.Int(cf, "Active", 0) != 0 ? "On" : "Off"), U.Link("Choose a filter", "ms-settings:easeofaccess-colorfilter")));
     }
@@ -371,18 +372,10 @@ static class Pages
             U.Group(U.Row("Color", cols), ColorPop("Text highlight color", Reg.Int(@"HKCU\Software\MacamMac", "highlightColor", 0), 0xD08CC0, Highlight)), U.Group(U.Row("Icon & widget style", icons, "For the Mac apps, the widgets and panels, and the pop-ups of Windows. Other apps keep their own icon."), ColorPop("Folder color", DS.Get("folderColor", 0), 0x0A84FF, i => DS.Set("folderColor", i), "Folders in Finder.")),
             U.Head("Windows"), U.Group(U.Toggle("Colors of the reference pictures", Reg.Int(@"HKCU\Software\MacamMac", "refLook", 0) != 0, v => { Reg.Set(@"HKCU\Software\MacamMac", "refLook", v ? 1 : 0); App.Win.Theme(MacWin.Want()); }, "The apps look like Apple's own pictures, whether Windows is light or dark."), U.Popup("Show scroll bars", new[] { "When scrolling", "Always" }, Reg.Int(@"HKCU\Software\MacamMac", "scrollBars", 0), i => { Reg.Set(@"HKCU\Software\MacamMac", "scrollBars", i); Reg.Set(@"HKCU\Control Panel\Accessibility", "DynamicScrollbars", 1 - i); App.Win.Refresh(); }), ModToggle("Mac buttons on every window", "trafficLights")), U.Group(U.Nav("Transparency & Effects", "effects", 0xE794, U.Blue)), U.Group(U.Popup("macOS style", new[] { "macOS Golden Gate", "macOS Tahoe", "macOS Sequoia", "Mac OS X Leopard" }, Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1), i => { Reg.Set(@"HKCU\Software\MacamMac", "macStyle", i); App.Win.Theme(Reg.Int(Pers, "AppsUseLightTheme", 0) != 0); App.Win.Refresh(); })));
     }
-    static UIElement Effects()
-    {
-        return U.Page(U.Group(U.SliderRow("Liquid Glass", 0, 100, DS.Get("glassTint", 20), v => DS.Set("glassTint", (int)v), false, "Clear", "Tinted"), Widgets.Films()[0], Widgets.Films()[1], U.Toggle("Transparency", Reg.Int(Pers, "EnableTransparency", 1) != 0, v => { Reg.Set(Pers, "EnableTransparency", v ? 1 : 0); App.Win.Theme(App.Win.IsLight); U.Async(() => { Win.Changed("ImmersiveColorSet"); return 0; }, r => { }); }, "The wallpaper shines through the left side of windows."), ModToggle("Glass in File Explorer", "explorerGlass"), ModToggle("Springy movement", "jellyEffect"), U.SliderRow("Animation speed", 25, 200, DS.Get("animationSpeed", 100), v => DS.Set("animationSpeed", (int)v), false, "Slow", "Fast", 0, 0, 100)));
-    }
-    static UIElement Siri()
-    {
-        return U.Page(U.Hero(0xE720, U.Purple, "Siri", "Open Spotlight and press the microphone to ask. It opens apps, changes the volume or brightness and searches the web."), U.Group(ModToggle("Spotlight", "spotlight", true, "The search field on the desktop. The magnifier in the menu bar always opens Spotlight."), ModToggle("Siri", "siri", true, "The microphone in Spotlight: speak to open apps, change the volume or brightness and search the web.")),
-            U.Group(U.Link("Copilot", "ms-settings:privacy-copilot", 0xE99A, U.Purple), U.Link("Speech", "ms-settings:speech", 0xE720, U.Gray), U.Link("Voice activation", "ms-settings:privacy-voiceactivation", 0xE767, U.Gray)));
-    }
     static UIElement MenuBar()
     {
-        return U.Page(U.Head("Menu Bar"), U.Group(ModToggle("Show File, Edit, View and other menus", "menuBarMenus"), ModToggle("Keep the menu bar above windows", "menuBarOnTop", false, "Windows start below it, as on a Mac."), U.Popup("Menu bar logo", new[] { "Apple", "Windows" }, DS.Get("menuBarWindowsLogo", 0), i => DS.Set("menuBarWindowsLogo", i))),
+        return U.Page(U.Head("Menu Bar"), U.Group(ModToggle("Show File, Edit, View and other menus", "menuBarMenus"), ModToggle("Keep the menu bar above windows", "menuBarOnTop", false, "Windows start below it, as on a Mac."), U.Popup("Menu bar logo", new[] { "Apple", "Windows" }, DS.Get("menuBarWindowsLogo", 0), i => DS.Set("menuBarWindowsLogo", i)), ModToggle("Show battery percentage", "batteryPercent", true, "The number stands inside the battery (Golden Gate)."), ModToggle("Hide extra items", "menuFold", false, "The arrow in the menu bar shows them again (Golden Gate).")),
+            U.Head("Live Activities"), U.Group(ModToggle("Music", "liveMusic", true, "What is playing, also a video in a browser."), ModToggle("Timer", "liveTimers", true, "The timer of Control Center, the island and Clock.")),
             U.Head("Desktop"), U.Group(U.Toggle("Show widgets on the desktop", DS.Get("hideDesktopWidgets", 0) == 0, v => DS.Set("hideDesktopWidgets", v ? 0 : 1)), U.Nav("Widgets", "widgets", 0xF246, U.Teal, null, "Add your own and change each one"), ModToggle("Clock on the desktop", "desktopClock"), U.SliderRow("Clock size", 40, 250, DS.Get("clockSize", 100), v => DS.Set("clockSize", (int)v), false, "Small", "Large")),
             U.Head("Control Center Modules"), U.Group(U.Nav("Wi‑Fi", "wifi", 0xE701, U.Blue), U.Nav("Bluetooth", "bluetooth", 0xE702, U.Blue), U.Nav("Focus", "focus", 0xE708, U.Indigo), U.Nav("Display", "displays", 0xE706, U.Blue), U.Nav("Sound", "sound", 0xE767, U.Pink), U.Nav("Battery", "battery", 0xE83F, U.Green)));
     }
@@ -395,7 +388,7 @@ static class Pages
         bool big = DS.Get("magnification", 170) > 100;
         return U.Page(U.Head("Dock"), U.Group(U.SliderRow("Size", 18, 32, DS.Get("iconSize", 26), v => DS.Set("iconSize", (int)v), false, "Small", "Large", 0, 0, 26), U.Toggle("Magnification", big, v => { if (!v) Reg.Set(@"HKCU\Software\MacamMac", "lastMagnification", DS.Get("magnification", 170)); DS.Set("magnification", v ? Reg.Int(@"HKCU\Software\MacamMac", "lastMagnification", 170) : 100); App.Win.Refresh(); }), big ? U.SliderRow("Magnification size", 110, 200, DS.Get("magnification", 170), v => DS.Set("magnification", (int)v), false, "Small", "Large", 0, 0, 170) : null, U.Val("Position on screen", "Bottom"),
             U.Popup("Hide the Dock", new[] { "Never", "While an app is in use", "Automatically" }, !DS.On("keepDockVisible") ? 2 : DS.On("dockHideWithApps") ? 1 : 0, i => { DS.Set("keepDockVisible", i < 2 ? 1 : 0); DS.Set("dockHideWithApps", i == 1 ? 1 : 0); }), ModToggle("Minimize a window by clicking its icon", "clickMinimizes", false), ModToggle("Animate opening applications", "bounceOnLaunch"), U.Popup("Show indicators for open applications", new[] { "Dot", "Windows line" }, DS.Get("nativeIndicator", 0), i => DS.Set("nativeIndicator", i)), ModToggle("Show app names when hovering", "labels"), ModToggle("Show the Trash in the Dock", "dockTrash")),
-            U.Head("Desktop"), U.Group(U.Popup("Show items on the desktop", new[] { "On", "Off" }, Reg.Int(Cur + @"\Explorer\Advanced", "HideIcons", 0), i => { Reg.Set(Cur + @"\Explorer\Advanced", "HideIcons", i); Win.DesktopIcons(i == 0); }), ModToggle("Hot Corners", "hotCorners", true, "Bottom left: Launchpad. Bottom right: Mission Control.")), U.Head("Windows"), U.Group(U.Toggle("Drag windows to screen edges to tile", Reg.Str(Desk, "WindowArrangementActive", "1") != "0", v => Win.Ok(Win.SystemParametersInfoW(0x83, v ? 1 : 0, IntPtr.Zero, 3))), ModToggle("Mac app switcher on Alt+Tab", "altTab"), ModToggle("Quick Look with the space bar", "quickLook", true, "Previews the selected file.")),
+            U.Head("Desktop"), U.Group(U.Popup("Show items on the desktop", new[] { "On", "Off" }, Reg.Int(Cur + @"\Explorer\Advanced", "HideIcons", 0), i => { Reg.Set(Cur + @"\Explorer\Advanced", "HideIcons", i); Win.DesktopIcons(i == 0); }), ModToggle("Hot Corners", "hotCorners", true, "Bottom left: Launchpad. Bottom right: Mission Control, with Shift only the windows of the app in front.")), U.Head("Windows"), U.Group(U.Toggle("Drag windows to screen edges to tile", Reg.Str(Desk, "WindowArrangementActive", "1") != "0", v => Win.Ok(Win.SystemParametersInfoW(0x83, v ? 1 : 0, IntPtr.Zero, 3))), ModToggle("Mac app switcher on Alt+Tab", "altTab"), ModToggle("Quick Look with the space bar", "quickLook", true, "Previews the selected file.")),
             U.Group(U.Link("Default web browser", "ms-settings:defaultapps"), U.Link("Multitasking", "ms-settings:multitasking")));
     }
     static UIElement Displays()
@@ -419,7 +412,7 @@ static class Pages
     }
     static UIElement Spot()
     {
-        return U.Page(U.Hero(0xE721, U.Gray, "Spotlight", "Finds apps, files and answers on this computer."), U.Group(ModToggle("Spotlight", "spotlight")), U.Group(U.Link("Search permissions", "ms-settings:search-permissions"), U.Link("Search index", "ms-settings:cortana-windowssearch", 0, 0, "Which folders Windows looks through.")));
+        return U.Page(U.Hero(0xE721, U.Gray, "Spotlight", "Finds apps, files and answers on this computer."), U.Group(ModToggle("Spotlight", "spotlight"), ClipKeep()), U.Group(U.Link("Search permissions", "ms-settings:search-permissions"), U.Link("Search index", "ms-settings:cortana-windowssearch", 0, 0, "Which folders Windows looks through.")));
     }
     static readonly string[] Ext = { ".jpg", ".jpeg", ".png", ".bmp", ".webp" };
     static UIElement Wallpaper()
@@ -530,7 +523,7 @@ static class Pages
     static UIElement Keyb()
     {
         return U.Page(U.Group(U.SliderRow("Key repeat rate", 0, 31, Win.Get(10), v => Win.Ok(Win.SystemParametersInfoW(11, (int)Math.Round(v), IntPtr.Zero, 3)), false, "Slow", "Fast"), U.SliderRow("Delay until repeat", 0, 3, 3 - Win.Get(22), v => Win.Ok(Win.SystemParametersInfoW(23, 3 - (int)Math.Round(v), IntPtr.Zero, 3)), false, "Long", "Short")),
-            U.Head("Text Input"), U.Group(U.Val("Input sources", string.Join(", ", System.Windows.Forms.InputLanguage.InstalledInputLanguages.Cast<System.Windows.Forms.InputLanguage>().Select(x => x.LayoutName).Distinct())), U.Link("Edit input sources", "ms-settings:regionlanguage"), U.Link("Spelling and suggestions", "ms-settings:typing")), U.Head("Dictation"), U.Group(U.Val("Dictation", "Press Win + H"), U.Link("Speech", "ms-settings:privacy-speech")),
+            U.Head("Text Input"), U.Group(U.Val("Input sources", string.Join(", ", System.Windows.Forms.InputLanguage.InstalledInputLanguages.Cast<System.Windows.Forms.InputLanguage>().Select(x => x.LayoutName).Distinct())), U.Link("Edit input sources", "ms-settings:regionlanguage"), U.Nav("Text Replacements", "keyboard.text"), U.Link("Spelling and suggestions", "ms-settings:typing")), U.Head("Dictation"), U.Group(U.Val("Dictation", "Press Win + H"), U.Link("Speech", "ms-settings:privacy-speech")),
             U.Head("Keyboard Shortcuts"), U.Group(U.Val("Switch apps", "Alt + Tab"), U.Val("Quick Look a file", "Space"), U.Val("Screenshot", "Win + Shift + S"), U.Val("Clipboard history", "Win + V"), U.Val("Emoji & symbols", "Win + ."), U.Val("Lock screen", "Win + L")));
     }
     static UIElement MousePage()

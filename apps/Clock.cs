@@ -44,7 +44,10 @@ class ClockWin : MacWin
         }
         if (all.Count == 0) world.AddRange(new[] { global::World.Home().Name, "Mecca", "London", "New York" }.Distinct());
     }
-    void Write() { Store.Write("clock.txt", world.Select(c => new[] { "city", c }).Concat(alarms.Select(a => new[] { "alarm", a.H.ToString(), a.M.ToString(), a.Label, a.Days.ToString(), a.On ? "1" : "", Store.D(a.Once) })).Concat(timers.Select(t => new[] { "timer", t.Label, t.Total.ToString(K.En), t.Left.ToString(K.En), Store.D(t.End) })).Concat(new[] { new[] { "end" } })); }
+    void Write() { Store.Write("clock.txt", world.Select(c => new[] { "city", c }).Concat(alarms.Select(a => new[] { "alarm", a.H.ToString(), a.M.ToString(), a.Label, a.Days.ToString(), a.On ? "1" : "", Store.D(a.Once) })).Concat(timers.Select(t => new[] { "timer", t.Label, t.Total.ToString(K.En), t.Left.ToString(K.En), Store.D(t.End) })).Concat(new[] { new[] { "end" } }));
+        // For the menu bar: when the next timer ends, in seconds since 1970.
+        if (!App.Testing) { var next = timers.Where(t => t.End != null && t.End > DateTime.Now).Select(t => t.End.Value).DefaultIfEmpty().Min(); Reg.Set(@"HKCU\Software\MacamMac", "clockTimerEnd", next == default(DateTime) ? 0 : (int)(uint)(next.ToUniversalTime() - new DateTime(1970, 1, 1)).TotalSeconds); } }
+    protected override void Sync(bool before) { if (before) { Write(); return; } world.Clear(); alarms.Clear(); timers.Clear(); Load(); Changed(); }
     static DateTime NextOf(int h, int m, DateTime now) { var d = now.Date.AddHours(h).AddMinutes(m); return d > now ? d : d.AddDays(1); }
     // shortcut: repeating alarms are planned 60 days ahead; opening Clock once in that time plans further.
     static IEnumerable<DateTime> Times(Alarm a, DateTime now) { if (a.Days == 0) return a.Once == null ? new DateTime[0] : new[] { a.Once.Value }; return Enumerable.Range(0, 60).Select(i => now.Date.AddDays(i).AddHours(a.H).AddMinutes(a.M)).Where(d => d > now && (a.Days >> (int)d.DayOfWeek & 1) != 0); }

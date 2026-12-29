@@ -77,6 +77,13 @@ static class Alerts
             return 0;
         }, r => { }, ex => { if (!told) { told = true; App.Win.Tell("Alerts can't be planned", "Windows refused: " + ex.Message); } });
     }
+    // One more, for an app that isn't open: it plans all of its own again when it starts.
+    public static void Add(string app, One a)
+    {
+        if (App.Testing || a.At <= DateTime.Now.AddSeconds(2)) return; Func<string, string> e = s => System.Security.SecurityElement.Escape(s ?? ""); var x = new Windows.Data.Xml.Dom.XmlDocument();
+        x.LoadXml("<toast" + (a.Ring ? " scenario=\"alarm\"" : "") + "><visual><binding template=\"ToastGeneric\"><text>" + e(a.Title) + "</text><text>" + e(a.Text) + "</text></binding></visual>" + (a.Ring ? "<actions><action activationType=\"system\" arguments=\"dismiss\" content=\"Stop\"/></actions><audio src=\"ms-winsoundevent:Notification.Looping.Alarm2\" loop=\"true\"/>" : "") + "</toast>");
+        Windows.UI.Notifications.ToastNotificationManager.CreateToastNotifier("MacamMac." + app).AddToSchedule(new Windows.UI.Notifications.ScheduledToastNotification(x, new DateTimeOffset(a.At)));
+    }
     static bool told;
 }
 
@@ -88,6 +95,8 @@ static class K
         var t = new TextBox { Text = text ?? "", Template = (ControlTemplate)U.Res["FieldT"], FontSize = 13, Width = width, MinHeight = 28 }; if (tall) { t.AcceptsReturn = true; t.TextWrapping = TextWrapping.Wrap; t.Height = 70; }
         U.Dyn(t, Control.ForegroundProperty, "Text"); U.Dyn(t, TextBoxBase.CaretBrushProperty, "Text"); AutomationProperties.SetName(t, name); return t;
     }
+    // The gray words in a field that is still empty.
+    public static Grid Hint(TextBox t, string words) { var h = U.T(words, t.FontSize, false, "Text2"); h.IsHitTestVisible = false; h.VerticalAlignment = t.AcceptsReturn ? VerticalAlignment.Top : VerticalAlignment.Center; h.Margin = new Thickness(9, t.AcceptsReturn ? 6 : 0, 8, 0); h.Visibility = t.Text == "" ? Visibility.Visible : Visibility.Hidden; t.TextChanged += (s, e) => h.Visibility = t.Text == "" ? Visibility.Visible : Visibility.Hidden; var g = new Grid(); g.Children.Add(t); g.Children.Add(h); return g; }
     public static TextBox Plain(string text, string name, double size = 13, bool bold = false)
     {
         var t = new TextBox { Text = text ?? "", Template = (ControlTemplate)U.Res["PlainT"], FontSize = size, Background = Brushes.Transparent, BorderThickness = new Thickness(0) }; if (bold) t.FontWeight = FontWeights.SemiBold;

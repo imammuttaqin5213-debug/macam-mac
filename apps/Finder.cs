@@ -74,7 +74,7 @@ static class MacIcons
     }
 }
 
-class FinderWin : MacWin
+partial class FinderWin : MacWin
 {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct FileOp { public IntPtr h; public int what; [MarshalAs(UnmanagedType.LPWStr)] public string from, to; public ushort flags; public int aborted; public IntPtr map; [MarshalAs(UnmanagedType.LPWStr)] public string title; }
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHFileOperationW(ref FileOp o);
@@ -135,8 +135,8 @@ class FinderWin : MacWin
         files.PreviewMouseLeftButtonDown += (s, e) => { grab = Hit(e.OriginalSource) != null && !(Up<TextBox>(e.OriginalSource) != null) ? (Point?)e.GetPosition(this) : null; if (Hit(e.OriginalSource) == null && Up<System.Windows.Controls.Primitives.ScrollBar>(e.OriginalSource) == null) { files.UnselectAll(); files.Focus(); } };
         files.PreviewMouseMove += (s, e) => Drag(e); files.PreviewMouseLeftButtonUp += (s, e) => grab = null;
         files.PreviewMouseRightButtonUp += (s, e) => { var i = Hit(e.OriginalSource); if (i == null) files.UnselectAll(); else if (!i.IsSelected) { files.UnselectAll(); i.IsSelected = true; } var m = i == null ? FolderMenu() : FileMenu(); if (m.Items.Count > 0) { m.PlacementTarget = files; m.IsOpen = true; } e.Handled = true; };
-        files.AllowDrop = true; files.DragOver += (s, e) => { e.Effects = Wanted(e, Under(e)); e.Handled = true; }; files.Drop += (s, e) => Dropped(e, Under(e));
-        side.AllowDrop = true; side.DragOver += (s, e) => { e.Effects = Wanted(e, SideUnder(e)); e.Handled = true; }; side.Drop += (s, e) => Dropped(e, SideUnder(e));
+        files.AllowDrop = true; files.DragOver += (s, e) => { e.Effects = Wanted(e, Under(e)); e.Handled = true; if (e.Effects != DragDropEffects.None && Reg.Int(Me, "finderSpring", 1) != 0) Spring(Under(e)); }; files.Drop += (s, e) => Dropped(e, Under(e));
+        side.PreviewMouseRightButtonUp += (s, e) => SideMenu(e); side.AllowDrop = true; side.DragOver += (s, e) => { e.Effects = Wanted(e, SideUnder(e)); e.Handled = true; if (e.Effects != DragDropEffects.None && Reg.Int(Me, "finderSpring", 1) != 0) Spring(SideUnder(e)); }; side.Drop += (s, e) => Dropped(e, SideUnder(e));
         PreviewMouseDown += (s, e) => { if (e.ChangedButton == MouseButton.XButton1) Step(-1); if (e.ChangedButton == MouseButton.XButton2) Step(1); };
         KeyDown += Keys; again.Tick += (s, e) => { again.Stop(); if (editing) return; Load(true); };
         Closed += (s, e) => { if (watch != null) watch.Dispose(); };
@@ -163,12 +163,13 @@ class FinderWin : MacWin
     }
     static string NameOf(string p)
     {
-        if (p == "recents") return "Recents"; if (p == "apps") return "Applications"; if (p == "airdrop") return "AirDrop"; if (p.Equals(Environment.ExpandEnvironmentVariables("%PUBLIC%"), StringComparison.OrdinalIgnoreCase)) return "Shared"; if (p == "pc") return "This PC"; if (p == "trash") return "Trash"; if (p.StartsWith("tag:")) return Tags.Names[int.Parse(p.Substring(4)) - 1];
+        if (p.StartsWith("smart:")) { var sm = Smart.Of(p); return sm == null ? "Smart Folder" : sm.Name; } if (p == "recents") return "Recents"; if (p == "apps") return "Applications"; if (p == "airdrop") return "AirDrop"; if (p.Equals(Environment.ExpandEnvironmentVariables("%PUBLIC%"), StringComparison.OrdinalIgnoreCase)) return "Shared"; if (p == "pc") return "This PC"; if (p == "trash") return "Trash"; if (p.StartsWith("tag:")) return Tags.Names[int.Parse(p.Substring(4)) - 1];
         if (p.Length <= 3) { var d = new DriveInfo(p); return (d.IsReady && d.VolumeLabel != "" ? d.VolumeLabel : "Local Disk") + " (" + p.Substring(0, 2) + ")"; }
         return p == F(Environment.SpecialFolder.MyPictures) ? "Images" : p == F(Environment.SpecialFolder.MyVideos) ? "Movies" : p == Downloads ? "Downloads" : p == F(Environment.SpecialFolder.MyDocuments) ? "Documents" : IOPath.GetFileName(p);
     }
     // The folders File Explorer keeps under Quick access, in its order. Until they are read: the usual ones.
     static List<string> pinned; static readonly List<string> Usual = new List<string> { F(Environment.SpecialFolder.DesktopDirectory), Downloads, F(Environment.SpecialFolder.MyDocuments), F(Environment.SpecialFolder.MyPictures), F(Environment.SpecialFolder.MyMusic), F(Environment.SpecialFolder.MyVideos) };
+    static string TintOf(object sign) { return (sign as string) == DeskSign ? "TintTeal" : (sign as string) == DocSign ? "TintOrange" : (sign as string) == DownSign ? "TintGreen" : U.Tint(sign); }
     static object GlyphOf(string p)
     {
         return p == F(Environment.SpecialFolder.DesktopDirectory) ? DeskSign : p == F(Environment.SpecialFolder.MyDocuments) ? DocSign : p == Downloads ? (object)DownSign : p == F(Environment.SpecialFolder.MyPictures) ? 0xE8B9 : p == F(Environment.SpecialFolder.MyMusic) ? 0xE8D6 : p == F(Environment.SpecialFolder.MyVideos) ? 0xE8B2 : 0xE8B7;
@@ -193,11 +194,11 @@ class FinderWin : MacWin
             var t = U.T(name); t.ClearValue(TextBlock.ForegroundProperty); t.Margin = new Thickness(7, 0, 0, 1); t.MaxWidth = 122; if (id == Here) t.FontWeight = FontWeights.SemiBold; r.Children.Add(t); var it = new ListBoxItem { Content = r, Tag = id, Height = 28 }; AutomationProperties.SetName(it, name);
             if (id == Here) now = it; side.Items.Add(it);
         };
-        Action<string, string, int, uint> add = (id, name, glyph, dot) => put(id, name, glyph, dot, "Accent"), grey = (id, name, glyph, dot) => put(id, name, glyph, dot, "Text2");
-        put("recents", "Recents", ClockSign, 0, "Accent"); var pub = Environment.ExpandEnvironmentVariables("%PUBLIC%"); if (Directory.Exists(pub)) put(pub, "Shared", SharedSign, 0, "Accent");
-        head("Favorites"); put("apps", "Applications", AppSign, 0, "Accent");
-        foreach (var p in pinned ?? Usual) if (p != pub) put(p, NameOf(p), GlyphOf(p), 0, "Accent"); if (!(pinned ?? Usual).Contains(Home)) add(Home, IOPath.GetFileName(Home), 0xE80F, 0);
-        head("Locations"); var od = Environment.GetEnvironmentVariable("OneDrive"); if (!string.IsNullOrEmpty(od) && Directory.Exists(od)) put(od, "OneDrive", CloudSign, 0, "Text2");
+        Action<string, string, int, uint> add = (id, name, glyph, dot) => put(id, name, glyph, dot, U.Tint(glyph)), grey = (id, name, glyph, dot) => put(id, name, glyph, dot, "Text2");
+        put("recents", "Recents", ClockSign, 0, "TintBlue"); var pub = Environment.ExpandEnvironmentVariables("%PUBLIC%"); if (Directory.Exists(pub)) put(pub, "Shared", SharedSign, 0, "TintGreen");
+        head("Favorites"); put("apps", "Applications", AppSign, 0, "TintIndigo");
+        foreach (var p in pinned ?? Usual) if (p != pub) put(p, NameOf(p), GlyphOf(p), 0, TintOf(GlyphOf(p))); if (!(pinned ?? Usual).Contains(Home)) add(Home, IOPath.GetFileName(Home), 0xE80F, 0);
+        foreach (var r in Smart.All) put("smart:" + r.Id, r.Name, GearSign, 0, "TintPurple"); head("Locations"); var od = Environment.GetEnvironmentVariable("OneDrive"); if (!string.IsNullOrEmpty(od) && Directory.Exists(od)) put(od, "OneDrive", CloudSign, 0, "Text2");
         put("airdrop", "AirDrop", AirSign, 0, "Text2"); grey("pc", "This PC", 0xE7F4, 0); foreach (var d in DriveInfo.GetDrives().Where(x => x.IsReady)) grey(d.Name, NameOf(d.Name), 0xEDA2, 0); put("trash", "Trash", TrashSign, 0, "Text2");
         head("Tags"); for (int i = 0; i < 7; i++) add("tag:" + (i + 1), Tags.Names[i], 0, Tags.Colors[i]);
         side.SelectedItem = now; quiet = false;
@@ -229,11 +230,11 @@ class FinderWin : MacWin
         if (p == "apps") return Win.Apps().Where(a => !a.Key.StartsWith("http", StringComparison.OrdinalIgnoreCase)).Select(a => new It { App = a.Key, Path = a.Key, Name = a.Value, Kind = "Application" }).ToList();
         if (p == "pc") return DriveInfo.GetDrives().Where(d => d.IsReady).Select(d => new It { Path = d.Name, Name = NameOf(d.Name), Dir = true, Drive = true, Kind = "Disk", Sub = Win.Size(d.AvailableFreeSpace) + " available" }).ToList();
         if (p.StartsWith("tag:")) return Tags.With(int.Parse(p.Substring(4))).Select(PathIt).Where(x => x != null).ToList();
-        if (p == "recents") return Recent();
+        if (p == "recents") return Recent(); if (p.StartsWith("smart:")) return SmartRead(p, stop);
         if (p == "trash") return Trash(); if (p == "airdrop") return new List<It>();
         var r = new List<It>();
         if (string.IsNullOrEmpty(q)) { foreach (var f in new DirectoryInfo(p).EnumerateFileSystemInfos()) if (Shown(f)) try { r.Add(FileIt(f)); } catch (IOException) { } return r; }
-        var todo = new Queue<string>(); todo.Enqueue(p);   // The nearest folders first.
+        var todo = new Queue<string>(); todo.Enqueue(!App.Testing && Reg.Int(Me, "finderScope", 0) == 1 ? Home : p);   // The nearest folders first.
         while (todo.Count > 0 && r.Count < 300 && !stop())
             try { foreach (var f in new DirectoryInfo(todo.Dequeue()).EnumerateFileSystemInfos()) { if (!Shown(f)) continue; if (f.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0) r.Add(FileIt(f)); if (f is DirectoryInfo && (f.Attributes & FileAttributes.ReparsePoint) == 0) todo.Enqueue(f.FullName); } }
             catch (UnauthorizedAccessException) { } catch (IOException) { }
@@ -554,7 +555,7 @@ class FinderWin : MacWin
             var g = Columns(); g.Height = 24; var r = new DockPanel { Margin = new Thickness(mode == 2 ? 8 : 6 + i.Depth * 18, 0, 8, 0) }; pic.Width = pic.Height = 17;
             if (mode == 1) { var tw = U.Icon(open.Contains(i.Path) ? 0xE70D : 0xE76C, 8, "Text2"); tw.Width = 14; FrameworkElement k = tw; if (i.Dir && !i.Drive && Here != "trash") { var me = i; k = U.Click(tw, () => Twist(me), "Show what is in " + i.Name); } else tw.Visibility = Visibility.Hidden; k.Margin = new Thickness(0, 0, 4, 0); r.Children.Add(k); } else if (i.Dir || i.Drive) { var ch = U.Icon(0xE76C, 8, "Text2"); DockPanel.SetDock(ch, Side.Right); r.Children.Add(ch); }
             r.Children.Add(pic); if (dot != null) { DockPanel.SetDock(dot, Side.Right); r.Children.Add(dot); } name.FontSize = 13; name.Margin = new Thickness(7, 0, 4, 1); name.TextTrimming = TextTrimming.CharacterEllipsis; r.Children.Add(name); g.Children.Add(r);
-            string[] v = { i.Mod.Year > 1980 ? i.Mod.ToString("d MMM yyyy, HH:mm") : "--", i.Size >= 0 ? Win.Size(i.Size) : "--", Kind(i) }; for (int c = 0; c < (Narrow ? 0 : 3); c++) { var t = U.T(v[c], 12, false, "Text2"); Grid.SetColumn(t, c + 1); t.Margin = new Thickness(0, 0, 8, 0); g.Children.Add(t); }
+            string[] v = { i.Mod.Year > 1980 ? Stamp(i.Mod) : "--", i.Size >= 0 ? Win.Size(i.Size) : "--", Kind(i) }; for (int c = 0; c < (Narrow ? 0 : 3); c++) { var t = U.T(v[c], 12, false, "Text2"); Grid.SetColumn(t, c + 1); t.Margin = new Thickness(0, 0, 8, 0); g.Children.Add(t); if (c == 1 && i.Dir && !i.Drive && Here != "trash" && Reg.Int(Me, "finderSizes", 0) != 0) { var me = i; var st = t; if (me.Size >= 0) continue; U.Async(() => Win.FolderSize(me.Path), z => { me.Size = z; st.Text = Win.Size(z); }, e => { }); } }
             it.Content = new Border { CornerRadius = new CornerRadius(6), Child = g }; Paint(it);
         }
         else
@@ -606,14 +607,18 @@ class FinderWin : MacWin
     static readonly Dictionary<string, ImageSource> folders = new Dictionary<string, ImageSource>();
     static ImageSource FolderPic(string path)
     {
-        int g = path == Downloads ? 0xE896 : path == F(Environment.SpecialFolder.MyDocuments) ? 0xE8A5 : path == F(Environment.SpecialFolder.MyPictures) ? 0xE8B9 : path == F(Environment.SpecialFolder.MyMusic) ? 0xE8D6 : path == F(Environment.SpecialFolder.MyVideos) ? 0xE8B2 : path == F(Environment.SpecialFolder.DesktopDirectory) ? 0xE7F4 : 0;
-        int n = Math.Max(0, Math.Min(FolderColors.Length - 1, global::Dock.Get("folderColor", 0))); var k = n + "|" + g; ImageSource s; if (folders.TryGetValue(k, out s)) return s;
+        var own = Faces.Of(path); int g = path == Downloads ? 0xE896 : path == F(Environment.SpecialFolder.MyDocuments) ? 0xE8A5 : path == F(Environment.SpecialFolder.MyPictures) ? 0xE8B9 : path == F(Environment.SpecialFolder.MyMusic) ? 0xE8D6 : path == F(Environment.SpecialFolder.MyVideos) ? 0xE8B2 : path == F(Environment.SpecialFolder.DesktopDirectory) ? 0xE7F4 : 0;
+        int n = Math.Max(0, Math.Min(FolderColors.Length - 1, global::Dock.Get("folderColor", 0))); if (own != null) { int o; if (int.TryParse(own[1], out o) && o > 0 && o < FolderColors.Length) n = o; } return Face(n, own == null ? "" : own[2], g);
+    }
+    static ImageSource Face(int n, string sign, int g)
+    {
+        var k = n + "|" + g + sign; ImageSource s; if (folders.TryGetValue(k, out s)) return s;
         var c = U.C(FolderColors[n]); Func<double, Color> mix = v => v >= 0 ? Color.FromRgb((byte)(c.R + (255 - c.R) * v), (byte)(c.G + (255 - c.G) * v), (byte)(c.B + (255 - c.B) * v)) : Color.FromRgb((byte)(c.R * (1 + v)), (byte)(c.G * (1 + v)), (byte)(c.B * (1 + v)));
         var d = new DrawingGroup(); d.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, 128, 128)))); bool blue = n < 2;   // The blue of macOS Tahoe, measured.
         d.Children.Add(new GeometryDrawing(new LinearGradientBrush(blue ? U.C(0x4FA3D8) : mix(-.12), blue ? U.C(0x3F8FC6) : mix(-.28), 90), null, Geometry.Parse("M6,30Q6,20 16,20L44,20Q49,20 53,24L58,29L112,29Q122,29 122,39L122,60L6,60Z")));
         d.Children.Add(new GeometryDrawing(new LinearGradientBrush(blue ? U.C(0x8ECFF4) : mix(.34), blue ? U.C(0x5FA8D7) : mix(.02), 90), null, new RectangleGeometry(new Rect(6, 40, 116, 69), 10, 10)));
         d.Children.Add(new GeometryDrawing(U.B(0xFFFFFF, 90), null, new RectangleGeometry(new Rect(15, 40, 98, 1.6))));
-        if (g != 0) { var t = new FormattedText(((char)g).ToString(), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe Fluent Icons"), 34, Brushes.Black, null, TextFormattingMode.Ideal); d.Children.Add(new GeometryDrawing(new SolidColorBrush(blue ? U.C(0x3F86B8) : mix(-.3)), null, t.BuildGeometry(new Point(64 - t.Width / 2, 75 - t.Height / 2)))); }
+        if (g != 0 || sign != "") { if (sign == "") sign = ((char)g).ToString(); var t = new FormattedText(sign, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(sign[0] >= 0xE000 && sign[0] < 0xF900 ? "Segoe Fluent Icons" : "Segoe UI Emoji, Segoe UI Semibold"), sign[0] >= 0xE000 && sign[0] < 0xF900 ? 34 : 40, Brushes.Black, null, TextFormattingMode.Ideal); d.Children.Add(new GeometryDrawing(new SolidColorBrush(blue ? U.C(0x3F86B8) : mix(-.3)), null, t.BuildGeometry(new Point(64 - t.Width / 2, 75 - t.Height / 2)))); }
         return folders[k] = Flat(d);
     }
     static ImageSource disk; static ImageSource Disk
@@ -646,7 +651,7 @@ class FinderWin : MacWin
         if (one != null && !one.Dir) m.Items.Add(Mi("Open With…", () => U.Open("rundll32.exe", "shell32.dll,OpenAs_RunDLL " + one.Path)));
         if (one != null && Folder == null) m.Items.Add(Mi("Show in Enclosing Folder", () => { first = new List<string> { one.Path }; Go(IOPath.GetDirectoryName(one.Path)); })); sep();
         m.Items.Add(Mi("Move to Trash", ToTrash, "Del")); m.Items.Add(Mi("Delete Immediately…", ForGood, "Shift+Del")); sep();
-        if (one != null) { m.Items.Add(Mi("Get Info", () => Details(one), "Ctrl+I")); m.Items.Add(Mi("Rename", Rename, "F2")); } if (Folder != null) m.Items.Add(Mi("Duplicate", Duplicate, "Ctrl+D")); if (one != null) m.Items.Add(Mi("Quick Look", Look, "Space")); m.Items.Add(Mi(one != null ? "Compress “" + one.Name + "”" : "Compress", Compress)); if (one != null) m.Items.Add(Mi("Make Alias", Alias)); if (Folder != null && l.Count > 1) m.Items.Add(Mi("New Folder with Selection (" + l.Count + " Items)", Gather)); if (one != null && one.Dir) m.Items.Add(Mi("Open in New Tab", () => NewTab(one.Path))); m.Items.Add(Mi("Share…", ShareSheet)); sep();
+        if (one != null) { m.Items.Add(Mi("Get Info", () => Details(one), "Ctrl+I")); m.Items.Add(Mi("Rename", Rename, "F2")); } else m.Items.Add(Mi("Rename " + l.Count + " Items…", RenameMany, "F2")); if (Folder != null) m.Items.Add(Mi("Duplicate", Duplicate, "Ctrl+D")); if (one != null) m.Items.Add(Mi("Quick Look", Look, "Space")); m.Items.Add(Mi(one != null ? "Compress “" + one.Name + "”" : "Compress", Compress)); if (one != null) m.Items.Add(Mi("Make Alias", Alias)); if (Folder != null && l.Count > 1) m.Items.Add(Mi("New Folder with Selection (" + l.Count + " Items)", Gather)); if (one != null && one.Dir) m.Items.Add(Mi("Open in New Tab", () => NewTab(one.Path))); m.Items.Add(Mi("Share…", ShareSheet)); AddQuick(m, l); sep();
         m.Items.Add(Mi("Copy", () => Copy(false), "Ctrl+C")); m.Items.Add(Mi("Cut", () => Copy(true), "Ctrl+X")); sep(); m.Items.Add(TagRow(m)); return m;
     }
     FrameworkElement TagRow(ContextMenu m)
@@ -661,9 +666,9 @@ class FinderWin : MacWin
     {
         var m = new ContextMenu(); if (Here == "trash") { m.Items.Add(Mi("Empty Trash…", files.Items.Count > 0 ? (Action)Empty : null)); return m; }
         if (Folder != null) { m.Items.Add(Mi("New Folder", NewFolder, "Ctrl+Shift+N")); m.Items.Add(Mi("Paste", Clipboard.ContainsFileDropList() ? (Action)Paste : null, "Ctrl+V")); m.Items.Add(new Separator()); m.Items.Add(Mi("Get Info", () => Details(PathIt(Folder)))); m.Items.Add(Mi("Show in File Explorer", () => U.Open("explorer.exe", "\"" + Folder + "\""))); m.Items.Add(new Separator()); }
-        m.Items.Add(Mi("New Tab", () => NewTab(Here), "Ctrl+T")); m.Items.Add(new Separator()); string[] v = { "as Icons", "as List", "as Columns", "as Gallery" }; for (int i = 0; i < 4; i++) { int n = i; m.Items.Add(Mi(v[i], () => View(n), "Ctrl+" + (i + 1), mode == i)); }
+        m.Items.Add(Mi("New Tab", () => NewTab(Here), "Ctrl+T")); m.Items.Add(Mi("New Smart Folder…", () => EditSmart(null), "Ctrl+Alt+N")); m.Items.Add(new Separator()); string[] v = { "as Icons", "as List", "as Columns", "as Gallery" }; for (int i = 0; i < 4; i++) { int n = i; m.Items.Add(Mi(v[i], () => View(n), "Ctrl+" + (i + 1), mode == i)); }
         m.Items.Add(new Separator()); var by = new MenuItem { Header = "Sort By" }; foreach (var x in Sorts) { var k = x; by.Items.Add(Mi(k, () => Sort(k), null, sort == k)); } by.Items.Add(new Separator()); by.Items.Add(Mi("Keep Folders on Top", () => { dirsTop = !dirsTop; Reg.Set(Me, "finderTop", dirsTop ? 1 : 0); Fill(Sel().Select(x => x.Path).ToList()); }, null, dirsTop)); m.Items.Add(by);
-        m.Items.Add(Mi("Show Preview", TogglePeek, "Ctrl+Shift+P", peek)); m.Items.Add(Mi("Show Path Bar", () => { pathOn = !pathOn; Reg.Set(Me, "finderPath", pathOn ? 1 : 0); pathLine.Visibility = pathOn ? Visibility.Visible : Visibility.Collapsed; Crumbs(); }, null, pathOn)); m.Items.Add(Mi("Show Status Bar", () => { statusOn = !statusOn; Reg.Set(Me, "finderStatus", statusOn ? 1 : 0); footLine.Visibility = statusOn ? Visibility.Visible : Visibility.Collapsed; }, null, statusOn)); m.Items.Add(Mi("Show Hidden Files", () => { reveal = !reveal; Load(true); }, "Ctrl+Shift+.", reveal)); return m;
+        m.Items.Add(Mi("Show Preview", TogglePeek, "Ctrl+Shift+P", peek)); m.Items.Add(Mi("Show Path Bar", () => { pathOn = !pathOn; Reg.Set(Me, "finderPath", pathOn ? 1 : 0); pathLine.Visibility = pathOn ? Visibility.Visible : Visibility.Collapsed; Crumbs(); }, null, pathOn)); m.Items.Add(Mi("Show Status Bar", () => { statusOn = !statusOn; Reg.Set(Me, "finderStatus", statusOn ? 1 : 0); footLine.Visibility = statusOn ? Visibility.Visible : Visibility.Collapsed; }, null, statusOn)); m.Items.Add(Mi("Show Hidden Files", () => { reveal = !reveal; Load(true); }, "Ctrl+Shift+.", reveal)); m.Items.Add(new Separator()); m.Items.Add(Mi("Finder Settings…", Settings, "Ctrl+,")); return m;
     }
 
     // ---- Picking for another app ------------------------------------------------
@@ -765,7 +770,7 @@ class FinderWin : MacWin
     bool editing;
     void Rename()
     {
-        var it = files.SelectedItems.Count == 1 ? (ListBoxItem)files.SelectedItem : null; if (it == null || editing || mode == 3) return; var i = (It)it.Tag; if (i.App != null || i.Drive || Here == "trash") return;
+        if (Sel().Count() > 1) { RenameMany(); return; } var it = files.SelectedItems.Count == 1 ? (ListBoxItem)files.SelectedItem : null; if (it == null || editing || mode == 3) return; var i = (It)it.Tag; if (i.App != null || i.Drive || Here == "trash") return;
         var t = list ? ((DockPanel)((Grid)((Border)it.Content).Child).Children[0]).Children.OfType<TextBlock>().First() : ((StackPanel)((Border)((StackPanel)it.Content).Children[1]).Child).Children.OfType<TextBlock>().First(); var host = (Panel)t.Parent; int at0 = host.Children.IndexOf(t);
         var real = IOPath.GetFileName(i.Path); var box = new TextBox { Text = real, FontSize = 12, MinWidth = 90, MaxWidth = list ? 400 : 130, Template = (ControlTemplate)U.Res["FieldT"], Margin = t.Margin }; box.Foreground = Brushes.White; box.CaretBrush = Brushes.White; if (IsLight && !it.IsSelected) box.Foreground = Brushes.Black;
         editing = true; bool done = false; host.Children[at0].Visibility = Visibility.Collapsed; host.Children.Insert(at0, box); AutomationProperties.SetName(box, "New name");
@@ -774,10 +779,10 @@ class FinderWin : MacWin
             if (done) return; done = true; editing = false; host.Children.Remove(box); t.Visibility = Visibility.Visible; var n = box.Text.Trim(); if (!ok || n == real || n == "") return;
             if (n.IndexOfAny(IOPath.GetInvalidFileNameChars()) >= 0 || n.EndsWith(".")) { Tell("The name “" + n + "” can't be used", "Try a name without \\ / : * ? \" < > |"); return; }
             var to = IOPath.Combine(IOPath.GetDirectoryName(i.Path), n); if ((File.Exists(to) || Directory.Exists(to)) && !string.Equals(to, i.Path, StringComparison.OrdinalIgnoreCase)) { Tell("The name “" + n + "” is already taken", "Please choose a different name."); return; }
-            U.Try(() => { int tg = Tags.Of(i.Path); if (i.Dir) Directory.Move(i.Path, to); else File.Move(i.Path, to); if (tg != 0) { Tags.Set(i.Path, 0); Tags.Set(to, tg); } all.Remove(i); all.Add(PathIt(to)); Fill(new List<string> { to }); });
+            U.Try(() => { int tg = Tags.Of(i.Path); if (i.Dir) Directory.Move(i.Path, to); else File.Move(i.Path, to); if (tg != 0) { Tags.Set(i.Path, 0); Tags.Set(to, tg); } if (i.Dir) Faces.Moved(i.Path, to); all.Remove(i); all.Add(PathIt(to)); Fill(new List<string> { to }); });
         };
         box.PreviewKeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; end(true); files.Focus(); } else if (e.Key == Key.Escape) { e.Handled = true; end(false); files.Focus(); } }; box.LostKeyboardFocus += (s, e) => end(true);
-        box.Focus(); var dotAt = i.Dir ? -1 : real.LastIndexOf('.'); if (dotAt > 0) box.Select(0, dotAt); else box.SelectAll();
+        if (!i.Dir) Suggest(i.Path, box, n => { box.Text = n; end(true); files.Focus(); }); box.Focus(); var dotAt = i.Dir ? -1 : real.LastIndexOf('.'); if (dotAt > 0) box.Select(0, dotAt); else box.SelectAll();
     }
     void PutBack()
     {
@@ -795,7 +800,7 @@ class FinderWin : MacWin
     {
         var i = Sel().FirstOrDefault(); if (i == null || i.App != null || i.Dir) return; var x = IOPath.GetExtension(i.Path).ToLowerInvariant(); FrameworkElement v = null;
         if (new[] { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp" }.Contains(x)) { var b = Win.Thumb(i.Path, 900); if (b != null) v = new Image { Source = b, MaxHeight = 380 }; }
-        else if (new[] { ".txt", ".md", ".log", ".json", ".csv", ".xml", ".ini", ".py", ".js", ".cs", ".cpp", ".html", ".css", ".ps1" }.Contains(x)) try { using (var r = new StreamReader(i.Path)) { var c = new char[6000]; int n = r.Read(c, 0, 6000); v = new ScrollViewer { Style = (Style)U.Res["Over"], MaxHeight = 380, Content = U.T(new string(c, 0, n), 12, false, "Text", true) }; } } catch (IOException e) { App.Log(e); }
+        else if (new[] { ".txt", ".md", ".log", ".json", ".csv", ".xml", ".ini", ".py", ".js", ".cs", ".cpp", ".html", ".css", ".ps1" }.Contains(x)) try { using (var r = new StreamReader(i.Path)) { var c = new char[6000]; int n = r.Read(c, 0, 6000); v = new ScrollViewer { Style = (Style)U.Res["Over"], MaxHeight = 380, Content = x == ".md" ? Ai.Rich(new string(c, 0, n), 13, "Text") : (FrameworkElement)U.T(new string(c, 0, n), 12, false, "Text", true) }; } } catch (IOException e) { App.Log(e); }
         if (v == null) { Details(i); return; } Ask(i.Name, Kind(i) + ", " + Win.Size(i.Size), "Close", null, v, "Open", Open, 560);
     }
     void Keys(object s, KeyEventArgs e)
@@ -806,7 +811,7 @@ class FinderWin : MacWin
         else if (c && e.Key == Key.D1) a = () => View(0); else if (c && e.Key == Key.D2) a = () => View(1); else if (c && e.Key == Key.D3) a = () => View(2); else if (c && e.Key == Key.D4) a = () => View(3); else if (c && e.Key == Key.T) a = () => NewTab(Here); else if (c && e.Key == Key.W) a = () => { if (tabs.Count > 1) CloseTab(tab); else Close(); }; else if (c && e.Key == Key.Tab) a = () => ToTab(tabs[(tabs.IndexOf(tab) + 1) % tabs.Count]);
         else if (m == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.P) a = TogglePeek; else if (m == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.OemPeriod) a = () => { reveal = !reveal; Load(true); };
         else if (mode == 2 && m == 0 && e.Key == Key.Right) a = () => { var d = Sel().FirstOrDefault(); if (d != null && (d.Dir || d.Drive)) { first = new List<string> { "" }; Go(d.Path); } }; else if (mode == 2 && m == 0 && e.Key == Key.Left) a = () => { var me = Folder; var up = me == null ? null : IOPath.GetDirectoryName(me); if (up != null) { first = new List<string> { me }; Go(up); } }; else if (mode == 1 && m == 0 && (e.Key == Key.Right || e.Key == Key.Left)) a = () => { var d = Sel().FirstOrDefault(); if (d != null && d.Dir && open.Contains(d.Path) != (e.Key == Key.Right)) Twist(d); };
-        else if (m == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.N) a = NewFolder; else if (m == ModifierKeys.Alt && e.SystemKey == Key.Left) a = () => Step(-1); else if (m == ModifierKeys.Alt && e.SystemKey == Key.Right) a = () => Step(1);
+        else if (c && e.Key == Key.OemComma) a = Settings; else if (m == (ModifierKeys.Control | ModifierKeys.Alt) && e.Key == Key.N) a = () => EditSmart(null); else if (m == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.N) a = NewFolder; else if (m == ModifierKeys.Alt && e.SystemKey == Key.Left) a = () => Step(-1); else if (m == ModifierKeys.Alt && e.SystemKey == Key.Right) a = () => Step(1);
         else if (m == ModifierKeys.Alt && e.SystemKey == Key.Up || c && e.Key == Key.Up) a = () => { if (Folder != null) Go(IOPath.GetDirectoryName(Folder) ?? "pc"); };
         if (a != null) { a(); e.Handled = true; }
     }
@@ -855,6 +860,6 @@ class FinderWin : MacWin
         }
         finally { Go(Home); wait(); Directory.Delete(t, true); }
         foreach (var p in new[] { "pc", "apps", "recents", "trash", F(Environment.SpecialFolder.MyDocuments), Home }) { Go(p); App.Shot(IOPath.Combine(dir, "finder-" + (p.Contains("\\") ? IOPath.GetFileName(p) : p) + ".png")); }
-        Modes(dir);
+        Modes(dir); MoreCheck(dir);
     }
 }

@@ -1,6 +1,6 @@
 # Macam Mac
 
-A macOS Tahoe style desktop for Windows 11, with 34 Mac style apps, built on [Windhawk](https://windhawk.net).
+A macOS Tahoe style desktop for Windows 11, with 37 Mac style apps, built on [Windhawk](https://windhawk.net).
 
 ![Macam Mac on a laptop](screenshots/hero.jpg)
 
@@ -39,7 +39,9 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 - Dock, menu bar, Dynamic Island, Control Center, Spotlight, Launchpad, desktop clock and widgets.
 - Make your own widgets: 26 kinds in up to 8 sizes (square, wide, tall, circle, capsule). Click + in the menu bar, or open System Settings > Widgets. Each widget has its own color, brightness, transparency, blur, corners, shape, font, scale and times to show. Control Center, Spotlight and the other panels can be dragged while they are open.
 - Four looks to choose from in System Settings > Appearance: Golden Gate, Tahoe, Sequoia and Leopard. The dock, menu bar, menus, Control Center, Spotlight, app windows and the boxes of Windows all follow it, together with light or dark and the Default, Dark, Clear or Tinted style. The Dock icons keep their own colors in every style, and two sliders in Transparency & Effects set how clear the widgets and Spotlight are.
-- 34 apps that work with the real PC: your files, processes, disks, fonts, printers, sound devices and settings.
+- 37 apps that work with the real PC: your files, processes, disks, fonts, printers, sound devices and settings.
+- From macOS 27, in every look: a Siri app with your conversations, Safari with vertical tabs and tab groups by topic, and Shortcuts, where one sentence becomes a shortcut or an automation. Screen recordings take the sound of the PC along, QuickTime Player writes subtitles, Photos extends a picture, and Calendar and Reminders understand a plain sentence.
+- Only in the Golden Gate look: glass window buttons, the battery number inside its icon, music and timers in the menu bar, menu bar icons that hide behind an arrow, and Spotlight as "Search or Ask", with your apps, recent files, actions and copied text (Ctrl+1 to Ctrl+4).
 - Weather follows the location of the PC it runs on, and Clock follows its time zone.
 - Music shows covers everywhere. Full songs play on its own page, with YouTube Music, adverts included, as the source of the sound.
 - Face ID opens App Lock with the webcam. Its recognition model is a 261 MB download during installation. The face data stays on the PC. A webcam sees no depth, so a good photo, or a close lookalike, can fool it: it is a convenience, not strong security. The Windows sign-in keeps its password. Once a face is taught, the desktop is locked too after signing in, unlocking or waking up: only the face or the App Lock password opens it. Shortcuts, the Windows key, Alt+Tab and Task Manager's keys do nothing until then, and every screen is covered. Forgot the password? Start Windows in Safe Mode and delete `%APPDATA%\Macam Mac\faces.dat`. It is not meant to stop an administrator who knows their way around.
@@ -62,7 +64,7 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 | ![Calendar panel](screenshots/calendar-panel.png) | ![Volume, in the colours of the widgets](screenshots/volume.png) | ![Face ID setup, out of the Dynamic Island](screenshots/face-id-setup.png) |
 | Calendar panel | Volume, in the colours of the widgets | Face ID setup, out of the Dynamic Island |
 
-## The 34 apps
+## The 37 apps
 
 | | | |
 |---|---|---|
@@ -88,8 +90,10 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 | Disk Utility | System Information | Console |
 | ![Script Editor](screenshots/script-editor.png) | ![Print Center](screenshots/print-center.png) | ![Screenshot](screenshots/screenshot.png) |
 | Script Editor | Print Center | Screenshot |
-| ![Face ID](screenshots/face-id.png) |   |   |
-| Face ID |   |   |
+| ![Face ID](screenshots/face-id.png) | ![Siri](screenshots/siri.png) | ![Safari](screenshots/safari.png) |
+| Face ID | Siri | Safari |
+| ![Shortcuts](screenshots/shortcuts.png) |   |   |
+| Shortcuts |   |   |
 
 ## More pictures
 
@@ -114,12 +118,14 @@ The pictures show the light theme. The app pictures come from each app's self-ch
 
 Weather asks Windows for the location. It rounds the coordinates to two decimals and sends them to [Open-Meteo](https://open-meteo.com) for the forecast and to [BigDataCloud](https://www.bigdatacloud.com) for the name of the place. If you refuse location access, it shows the city of your time zone.
 
+Siri uses Google Gemini and works only with your own key. Google then receives what you ask, the files and the part of the screen you give it, the page you ask about in Safari, and the sentences you write for shortcuts and Safari extensions. Notify Me in Safari sends the text of the page you let it watch. Suggested file names and subtitles are made on the PC. Copied text in Spotlight stays in memory only, and what a password manager marks as private is left out.
+
 ## What is here
 
 | Folder | What it holds |
 |---|---|
 | `mods/macos-tahoe-dock.wh.cpp` | The Windhawk mod: Liquid Glass dock, menu bar, notch, Control Center, Spotlight, desktop clock and widgets. Also sent to [windhawk-mods#8465](https://github.com/ramensoftware/windhawk-mods/pull/8465). |
-| `apps/` | The 34 WPF apps. |
+| `apps/` | The 37 WPF apps. |
 | `mods/finder-file-picker.wh.cpp` | The Windhawk mod that shows Finder in open and upload dialogs. |
 | `mods/popup-colors.ps1` | The widget colours for the boxes of Windows, used with two styler mods by m417z from the Windhawk catalog. |
 | `mods/third-party/` | Changes to two catalog mods, MacOS Minimize Animation and Translucent Windows, and the scripts that apply them to the newest official source. |
@@ -133,7 +139,7 @@ Weather asks Windows for the location. It rounds the coordinates to two decimals
 .\apps\build.ps1
 ```
 
-It uses the C# compiler that comes with Windows (.NET Framework 4.8). For Music it also downloads Microsoft's WebView2 library, a fixed version from nuget.org, and checks it. The apps go to `apps\out`. Each app checks itself with `--shots=<folder>`: it saves pictures of its screens there and prints `errors 0` when every check passes.
+It uses the C# compiler that comes with Windows (.NET Framework 4.8). For Music and Safari it also downloads Microsoft's WebView2 library, a fixed version from nuget.org, and checks it. The apps go to `apps\out`. Each app checks itself with `--shots=<folder>`: it saves pictures of its screens there and prints `errors 0` when every check passes.
 
 ## The two catalog mods
 
@@ -150,9 +156,11 @@ The changes:
 - **MacOS Minimize Animation:** windows marked `MacamMacApp` get the genie although they draw their own title bar, and the dock mod's window buttons show in the animated picture. See-through parts no longer turn black while a window opens or closes.
 - **Translucent Windows:** in Light mode the blur gets a pale blend, so dark text stays readable, and it changes with the theme.
 
-## Voice helper
+## Siri's key and the voice helper
 
-`voice/dock_voice.py` reads a Gemini API key from `voice/gemini-key.txt`, which is not in this repository. Put your own key there.
+Siri, Shortcuts and Safari read a Gemini API key from the first line of `%APPDATA%\Macam Mac\gemini-key.txt`. `voice/dock_voice.py` reads it from `voice/gemini-key.txt`. Neither file is in this repository; put your own key there.
+
+Subtitles need `voice/captions.py` in `%APPDATA%\Macam Mac\voice`, with a Python environment `.venv` beside it that has `faster-whisper`, `av` and `numpy`. Screen recordings need [ffmpeg](https://ffmpeg.org) (`winget install Gyan.FFmpeg`).
 
 ## License
 

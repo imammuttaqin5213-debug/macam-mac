@@ -9,6 +9,7 @@
       <Grid Background="Transparent">
         <Border x:Name="Off" CornerRadius="11" Background="{DynamicResource Track}"/>
         <Border x:Name="On" CornerRadius="11" Background="{DynamicResource Accent}" Opacity="0"/>
+        <Border CornerRadius="11" BorderBrush="{DynamicResource Outline}" BorderThickness="1"/>
         <Border x:Name="Knob" HorizontalAlignment="Left" Margin="2" Width="22" Height="18" CornerRadius="9" Background="White">
           <Border.RenderTransform><TranslateTransform x:Name="Tr"/></Border.RenderTransform></Border>
       </Grid>
@@ -30,7 +31,7 @@
     <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Background" Value="{DynamicResource Ctl}"/>
     <Setter Property="FontSize" Value="13"/><Setter Property="Padding" Value="14,4"/><Setter Property="MinHeight" Value="26"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-      <Grid><Border CornerRadius="13" Background="{TemplateBinding Background}"/><Border x:Name="Dim" CornerRadius="13" Background="{DynamicResource Press}" Opacity="0"/>
+      <Grid><Border CornerRadius="13" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Outline}" BorderThickness="1"/><Border x:Name="Dim" CornerRadius="13" Background="{DynamicResource Press}" Opacity="0"/>
         <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
       <ControlTemplate.Triggers><Trigger Property="IsPressed" Value="True"><Setter TargetName="Dim" Property="Opacity" Value="1"/></Trigger>
         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
@@ -50,7 +51,7 @@
     <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
     <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalContentAlignment" Value="Center"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-      <Grid Background="Transparent"><Border x:Name="H" CornerRadius="14" Background="{DynamicResource Press}" Opacity="0"/><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/></Grid>
+      <Grid Background="Transparent"><Border CornerRadius="14" BorderBrush="{DynamicResource Outline}" BorderThickness="1"/><Border x:Name="H" CornerRadius="14" Background="{DynamicResource Press}" Opacity="0"/><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/></Grid>
       <ControlTemplate.Triggers>
         <Trigger Property="IsMouseOver" Value="True">
           <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="H" Storyboard.TargetProperty="Opacity" To=".55" Duration="0:0:0.1"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
@@ -94,7 +95,7 @@
         <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}"><ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template></ToggleButton>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" IsHitTestVisible="False">
           <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" VerticalAlignment="Center" Margin="4,0,8,0"/>
-          <Border Width="20" Height="20" CornerRadius="10" Background="{DynamicResource Ctl}"><Path Data="M0,3.5L3,0.5L6,3.5M0,7.5L3,10.5L6,7.5" Stroke="{DynamicResource Text}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+          <Border Width="20" Height="20" CornerRadius="10" Background="{DynamicResource Ctl}" BorderBrush="{DynamicResource Outline}" BorderThickness="1"><Path Data="M0,3.5L3,0.5L6,3.5M0,7.5L3,10.5L6,7.5" Stroke="{DynamicResource Text}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
         </StackPanel>
         <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="Fade">
           <Border Margin="10,2,10,14" CornerRadius="12" Padding="5" Background="{DynamicResource Menu}" BorderBrush="{DynamicResource Edge}" BorderThickness="1"><Border.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity=".35"/></Border.Effect>
