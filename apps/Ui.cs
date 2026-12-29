@@ -48,7 +48,7 @@ static class U
         if (light && !BlueSide && !GrayPage) { s("Win", 0xFFFFFF, 255); s("Card", 0xF4F4F6, 255); }   // Pages are white on macOS Tahoe, only System Settings is gray.
         if (WinTone != 0 && !light) s("Win", WinTone, 255); if (LightTone != 0 && light) s("Win", LightTone, 255);
         bool blue = BlueSide || look == 3; r["Sel"] = blue ? r["Accent"] : light ? B(0x000000, 23) : r["Track"]; r["SelText"] = blue ? Brushes.White : r["Text"]; s("Caps", light ? 0xFFFFFFu : 0x333335u, 255);
-        s("Rim", light ? 0x000000u : 0xFFFFFFu, light ? (byte)13 : (byte)34);
+        s("Rim", light ? 0x000000u : 0xFFFFFFu, light ? (byte)26 : (byte)34);
         foreach (var t in Tints) r["Tint" + t.Key] = look == 0 ? B(t.Value) : r["Accent"];
         if (look == 0) r["Gloss"] = Drop;
         r["Outline"] = Brushes.Transparent; if (Borders) { byte o = light ? (byte)120 : (byte)150; foreach (var k in new[] { "Outline", "Edge", "Rim" }) s(k, light ? 0x000000u : 0xFFFFFFu, o); s("Line", light ? 0x000000u : 0xFFFFFFu, 80); }
@@ -92,16 +92,12 @@ static class U
     // The small rounded square with a white symbol in front of a name.
     public static FrameworkElement Badge(int glyph, uint color, double size = 20)
     {
+        var own = Emblem.For(glyph, color, size); if (own != null) return own;
         var top = C(color); Func<byte, byte> li = v => (byte)Math.Min(255, v + 28);
         var b = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * .26), VerticalAlignment = VerticalAlignment.Center,
             Background = new LinearGradientBrush(Color.FromRgb(li(top.R), li(top.G), li(top.B)), top, 90) };
         if (color == Dark) { b.BorderThickness = new Thickness(.7); Dyn(b, Border.BorderBrushProperty, "Edge"); }
-        if (glyph == 1)
-            b.Child = new Path { Data = Geometry.Parse("M10,3.5A6.5,6.5 0 1 1 10,16.5A6.5,6.5 0 1 1 10,3.5M10,5A5,5 0 0 0 10,15Z"), Fill = Brushes.White, Width = size, Height = size, Stretch = Stretch.None, LayoutTransform = new ScaleTransform(size / 20, size / 20) };
-        else if (glyph == '@')
-            b.Child = new TextBlock { Text = "@", Foreground = Brushes.White, FontSize = size * .68, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, size * .1) };
-        else
-            b.Child = new TextBlock { Text = ((char)glyph).ToString(), FontFamily = Icons, Foreground = Brushes.White, FontSize = size * .62, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        b.Child = new TextBlock { Text = ((char)glyph).ToString(), FontFamily = Icons, Foreground = Brushes.White, FontSize = size * .62, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         return b;
     }
 
@@ -317,10 +313,9 @@ static class U
     public static Image Pic(ImageSource s, double size) { var i = new Image { Source = s, Width = size, Height = size }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); return i; }
 }
 
-// A white capsule or panel that floats on a soft halo, as the toolbar buttons of macOS Tahoe do. Drawn as plain shapes: a blur effect would slow the window down.
+// A white capsule or panel that groups the toolbar buttons of macOS Tahoe; without a shadow, as the user wants it. Drawn as plain shapes: a blur effect would slow the window down.
 class Glass : Border
 {
-    static readonly Brush halo = U.B(0, 3);
     public Glass() { U.Dyn(this, BackgroundProperty, "Caps"); U.Dyn(this, BorderBrushProperty, "Rim"); BorderThickness = new Thickness(1); }
     protected override void OnRender(DrawingContext dc)
     {
@@ -330,7 +325,6 @@ class Glass : Border
             bool field = Child is Grid, old = U.Look == 3; double r = ActualHeight > 100 ? 8 : field && old ? ActualHeight / 2 : Math.Min(CornerRadius.TopLeft, old ? 4 : 6);
             dc.DrawRoundedRectangle(ActualHeight > 100 ? (Brush)U.Res["Card"] : field ? old ? Brushes.White : (Brush)U.Res["Ctl"] : Background, new Pen(BorderBrush, 1), new Rect(.5, .5, Math.Max(0, ActualWidth - 1), Math.Max(0, ActualHeight - 1)), r, r); return;
         }
-        if (U.Light) for (double i = 1; i <= 6; i += 1.25) dc.DrawRoundedRectangle(halo, null, new Rect(-i, -i + 1.5, ActualWidth + 2 * i, ActualHeight + 2 * i), CornerRadius.TopLeft + i, CornerRadius.TopLeft + i);
         base.OnRender(dc);
     }
 }

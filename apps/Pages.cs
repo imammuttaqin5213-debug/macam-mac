@@ -35,24 +35,24 @@ static partial class Pages
         P("wifi", "Wi‑Fi", 0xE701, U.Blue, 0, WifiPage, "wifi wireless network internet password");
         P("bluetooth", "Bluetooth", 0xE702, U.Blue, 0, BtPage, "headphones mouse keyboard devices");
         P("network", "Network", 0xE774, U.Blue, 0, NetPage, "ethernet ip dns firewall vpn proxy");
-        P("battery", "Energy", 0xE945, U.Green, 0, Battery, "battery power sleep health plan");
+        P("battery", "Battery", 0xE83F, U.Green, 0, Battery, "battery power sleep health plan");
         P("general", "General", 0xE713, U.Gray, 1, General);
         P("accessibility", "Accessibility", 0xE776, U.Blue, 1, Access, "narrator magnifier contrast motion captions");
         P("appearance", "Appearance", 1, U.Dark, 1, Appearance, "dark light theme accent color icons glass");
-        P("siri", "Apple Intelligence & Siri", 0xE720, U.Purple, 1, Siri, "assistant voice copilot speech");
+        P("siri", "Apple Intelligence & Siri", 0xE99A, U.Purple, 1, Siri, "assistant voice copilot speech");
         P("menubar", "Control Center", 0xE9E9, U.Gray, 1, MenuBar, "menu bar clock widgets logo");
         P("widgets", "Widgets", 0xF246, U.Teal, 1, Widgets.Home, "desktop gallery clock weather photo note stack");
-        P("island", "Dynamic Island", 0xE7F4, U.Dark, 1, Island, "notch music notifications");
+        P("island", "Dynamic Island", Emblem.IslandBar, U.Dark, 1, Island, "notch music notifications");
         P("dock", "Desktop & Dock", 0xE90E, U.Dark, 1, DockPage, "size magnification hide minimize hot corners trash");
         P("displays", "Displays", 0xE706, U.Blue, 1, Displays, "brightness resolution night shift refresh rate");
-        P("saver", "Screen Saver", 0xE8B9, U.Cyan, 1, Saver);
+        P("saver", "Screen Saver", Emblem.Saver, U.Cyan, 1, Saver);
         P("spotlight", "Spotlight", 0xE721, U.Gray, 1, Spot, "search index");
         P("wallpaper", "Wallpaper", 0xE771, U.Teal, 1, Wallpaper, "background picture photo");
         P("notifications", "Notifications", 0xEA8F, U.Red, 2, Notif, "alerts banners apps");
         P("sound", "Sound", 0xE767, U.Pink, 2, Sound, "volume output input microphone speaker mute");
         P("focus", "Focus", 0xE708, U.Indigo, 2, FocusPage, "do not disturb");
         P("screentime", "Screen Time", 0xE916, U.Indigo, 2, ScreenTime, "family limits uptime");
-        P("lock", "Lock Screen", 0xE72E, U.Dark, 3, LockPage, "password display off sleep");
+        P("lock", "Lock Screen", Emblem.LockDots, U.Dark, 3, LockPage, "password display off sleep");
         P("privacy", "Privacy & Security", 0xE8D7, U.Blue, 3, Privacy, "location camera microphone permissions defender");
         P("touchid", "Touch ID & Password", 0xE928, U.Pink, 3, TouchId, "windows hello fingerprint pin");
         P("users", "Users & Groups", 0xE716, U.Blue, 3, Users, "accounts login");
@@ -128,7 +128,7 @@ static partial class Pages
     {
         var p = new StackPanel { Margin = new Thickness(0, 18, 0, 18) }; var a = Avatar(76); a.HorizontalAlignment = HorizontalAlignment.Center; p.Children.Add(a);
         var t = U.T(UserName, 19, true); t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 8, 0, 0); p.Children.Add(t);
-        return U.Page(U.Group(p), U.Group(U.Link("Personal Information", "ms-settings:yourinfo", 0xE77B, U.Gray), U.Nav("Sign‑In & Security", "touchid", 0xE72E, U.Gray), U.Link("Family", "ms-settings:family-group", 0xE716, U.Blue)), U.Group(U.Nav("iCloud", "cloud", 0xE753, U.Cyan), U.Nav("Internet Accounts", "internet", '@', U.Blue)));
+        return U.Page(U.Group(p), U.Group(U.Link("Personal Information", "ms-settings:yourinfo", 0xE77B, U.Gray), U.Nav("Sign‑In & Security", "touchid", Emblem.KeyDots, U.Gray), U.Link("Family", "ms-settings:family-group", 0xE716, U.Blue)), U.Group(U.Nav("iCloud", "cloud", 0xE753, U.Cyan), U.Nav("Internet Accounts", "internet", '@', U.Blue)));
     }
 
     // ---- Wi-Fi and network -------------------------------------------------
@@ -173,7 +173,7 @@ static partial class Pages
     static UIElement NetPage()
     {
         return U.Page(U.Group(Nics().Select(n => { var up = n.OperationalStatus == OperationalStatus.Up; var wl = n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211; return (UIElement)U.Click(U.Row(n.Name, U.Icon(0xE76C, 10), (up ? "● Connected" : "○ Not connected"), U.Badge(wl ? 0xE701 : 0xE839, up ? U.Blue : U.Gray, 26)), () => ShowNet(n.Id), n.Name); })),
-            U.Head("Other Services"), U.Group(U.Link("Firewall", "windowsdefender://network", 0xEA18, U.Orange), U.Link("VPN", "ms-settings:network-vpn", 0xE705, U.Gray), U.Link("Proxies", "ms-settings:network-proxy", 0xE12B, U.Gray)));
+            U.Head("Other Services"), U.Group(U.Link("Firewall", "windowsdefender://network", 0xEA18, U.Orange), U.Link("VPN", "ms-settings:network-vpn", 0xE705, U.Blue), U.Link("Proxies", "ms-settings:network-proxy", 0xE12B, U.Gray)));
     }
     static UIElement NetDetail(string id)
     {
@@ -315,7 +315,7 @@ static partial class Pages
         return U.Page(U.Hero(0xE776, U.Blue, "Accessibility", "Personalize this computer in ways that work best for you with accessibility features for vision, hearing, motor and speech."),
             U.Head("Vision"), U.Group(U.Link("VoiceOver", "ms-settings:easeofaccess-narrator", 0xE8D4, U.Dark, "Narrator"), U.Link("Zoom", "ms-settings:easeofaccess-magnifier", 0xE8A3, U.Dark, "Magnifier"), U.Nav("Display", "a11y.display", 0xE7F4, U.Blue)),
             U.Head("Hearing"), U.Group(U.Nav("Audio", "a11y.audio", 0xE767, U.Blue), U.Nav("Subtitles & Captioning", "a11y.captions", 0xE7F0, U.Dark)),
-            U.Head("Motor"), U.Group(U.Link("Voice Control", "ms-settings:easeofaccess-speechrecognition", 0xE720, U.Blue), U.Link("Keyboard", "ms-settings:easeofaccess-keyboard", 0xE765, U.Gray), U.Link("Pointer Control", "ms-settings:easeofaccess-mouse", 0xE962, U.Gray)));
+            U.Head("Motor"), U.Group(U.Link("Voice Control", "ms-settings:easeofaccess-speechrecognition", Emblem.Voice, U.Blue), U.Link("Keyboard", "ms-settings:easeofaccess-keyboard", 0xE765, U.Gray), U.Link("Pointer Control", "ms-settings:easeofaccess-mouse", Emblem.Arrow, U.Gray)));
     }
     static UIElement AccDisplay()
     {
@@ -407,7 +407,7 @@ static partial class Pages
     static UIElement Saver()
     {
         var sys = Environment.GetFolderPath(Environment.SpecialFolder.System); string[] f = { "", "scrnsave.scr", "Bubbles.scr", "Ribbons.scr", "Mystify.scr", "PhotoScreensaver.scr" }, n = { "None", "Blank", "Bubbles", "Ribbons", "Mystify", "Photos" }; var cur = Reg.Str(Desk, "SCRNSAVE.EXE"); int sel = cur == "" ? 0 : Math.Max(0, Array.FindIndex(f, x => x != "" && cur.EndsWith(x, StringComparison.OrdinalIgnoreCase))); int tm = 0; Win.SystemParametersInfoW(14, 0, ref tm, 0); int[] mins = { 1, 2, 3, 5, 10, 15, 20, 30, 60 }; int now = Math.Max(1, tm / 60); var l = mins.Contains(now) ? mins : mins.Concat(new[] { now }).ToArray();
-        return U.Page(U.Hero(0xE8B9, U.Cyan, "Screen Saver", "Shown when the computer isn't used for a while."), U.Group(U.Popup("Screen saver", n, sel, i => { using (var k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Desktop")) if (i == 0) k.DeleteValue("SCRNSAVE.EXE", false); else k.SetValue("SCRNSAVE.EXE", System.IO.Path.Combine(sys, f[i])); Win.Ok(Win.SystemParametersInfoW(17, i == 0 ? 0 : 1, IntPtr.Zero, 3)); App.Win.Refresh(); }), U.Popup("Start when inactive", l.Select(MinName), Array.IndexOf(l, now), i => Win.Ok(Win.SystemParametersInfoW(15, l[i] * 60, IntPtr.Zero, 3)))),
+        return U.Page(U.Hero(Emblem.Saver, U.Cyan, "Screen Saver", "Shown when the computer isn't used for a while."), U.Group(U.Popup("Screen saver", n, sel, i => { using (var k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Desktop")) if (i == 0) k.DeleteValue("SCRNSAVE.EXE", false); else k.SetValue("SCRNSAVE.EXE", System.IO.Path.Combine(sys, f[i])); Win.Ok(Win.SystemParametersInfoW(17, i == 0 ? 0 : 1, IntPtr.Zero, 3)); App.Win.Refresh(); }), U.Popup("Start when inactive", l.Select(MinName), Array.IndexOf(l, now), i => Win.Ok(Win.SystemParametersInfoW(15, l[i] * 60, IntPtr.Zero, 3)))),
             sel == 0 ? null : U.Buttons(U.Btn("Options…", () => U.Open(System.IO.Path.Combine(sys, f[sel]), "/c")), U.Btn("Preview", () => U.Open(System.IO.Path.Combine(sys, f[sel]), "/s"), true)));
     }
     static UIElement Spot()
@@ -491,12 +491,12 @@ static partial class Pages
             U.Group(U.Link("Require password after sleep", "ms-settings:signinoptions"), U.Link("Lock screen picture and message", "ms-settings:lockscreen")), U.Buttons(U.Btn("Lock Screen Now", () => U.Open("rundll32.exe", "user32.dll,LockWorkStation"))));
     }
     class Cap { public string Key, Name; public int Glyph; public uint Color; }
-    static readonly Cap[] Caps = { new Cap { Key = "location", Name = "Location Services", Glyph = 0xE81D, Color = U.Blue }, new Cap { Key = "contacts", Name = "Contacts", Glyph = 0xE779, Color = U.Gray }, new Cap { Key = "appointments", Name = "Calendars", Glyph = 0xE787, Color = U.Red }, new Cap { Key = "picturesLibrary", Name = "Photos", Glyph = 0xE8B9, Color = U.Orange }, new Cap { Key = "webcam", Name = "Camera", Glyph = 0xE722, Color = U.Gray }, new Cap { Key = "microphone", Name = "Microphone", Glyph = 0xE720, Color = U.Orange }, new Cap { Key = "documentsLibrary", Name = "Files & Folders", Glyph = 0xE8B7, Color = U.Cyan }, new Cap { Key = "broadFileSystemAccess", Name = "Full Disk Access", Glyph = 0xEDA2, Color = U.Gray }, new Cap { Key = "graphicsCaptureProgrammatic", Name = "Screen Recording", Glyph = 0xE7F4, Color = U.Red }, new Cap { Key = "userNotificationListener", Name = "Notification Access", Glyph = 0xEA8F, Color = U.Red } };
+    static readonly Cap[] Caps = { new Cap { Key = "location", Name = "Location Services", Glyph = 0xE81D, Color = U.Blue }, new Cap { Key = "contacts", Name = "Contacts", Glyph = Emblem.Contacts, Color = U.Gray }, new Cap { Key = "appointments", Name = "Calendars", Glyph = Emblem.Calendar, Color = U.Red }, new Cap { Key = "picturesLibrary", Name = "Photos", Glyph = Emblem.Photos, Color = U.Orange }, new Cap { Key = "webcam", Name = "Camera", Glyph = 0xE722, Color = U.Gray }, new Cap { Key = "microphone", Name = "Microphone", Glyph = 0xE720, Color = U.Orange }, new Cap { Key = "documentsLibrary", Name = "Files & Folders", Glyph = 0xE8B7, Color = U.Cyan }, new Cap { Key = "broadFileSystemAccess", Name = "Full Disk Access", Glyph = Emblem.DiskFull, Color = U.Gray }, new Cap { Key = "graphicsCaptureProgrammatic", Name = "Screen Recording", Glyph = 0xE7F4, Color = U.Red }, new Cap { Key = "userNotificationListener", Name = "Notification Access", Glyph = 0xEA8F, Color = U.Red } };
     const string CS = Cur + @"\CapabilityAccessManager\ConsentStore\";
     static UIElement Privacy()
     {
         return U.Page(U.Hero(0xE8D7, U.Blue, "Privacy & Security", "Choose which apps may use your data, location, camera and microphone, and keep the computer safe."), U.Group(Caps.Select(c => (UIElement)U.Nav(c.Name, "privacy." + c.Key, c.Glyph, c.Color, Reg.Keys(CS + c.Key).Count(k => k != "NonPackaged") + ""))), U.Head("Security"),
-            U.Group(U.Link("Windows Security", "windowsdefender:", 0xEA18, U.Blue), U.Link("FileVault", "ms-settings:deviceencryption", 0xE72E, U.Gray, "Device encryption"), U.Link("Find My", "ms-settings:findmydevice", 0xE81D, U.Green), U.Link("Analytics & Improvements", "ms-settings:privacy-feedback", 0xE9D9, U.Blue), U.Link("Advertising", "ms-settings:privacy-general", 0xE789, U.Blue)));
+            U.Group(U.Link("Windows Security", "windowsdefender:", 0xEA18, U.Blue), U.Link("FileVault", "ms-settings:deviceencryption", 0xE72E, U.Gray, "Device encryption"), U.Link("Find My", "ms-settings:findmydevice", Emblem.FindMy, U.Green), U.Link("Analytics & Improvements", "ms-settings:privacy-feedback", 0xE9D9, U.Blue), U.Link("Advertising", "ms-settings:privacy-general", 0xE789, U.Blue)));
     }
     static UIElement CapPage(Cap c)
     {
@@ -507,7 +507,7 @@ static partial class Pages
     }
     static UIElement TouchId()
     {
-        return U.Page(U.Hero(0xE928, U.Pink, "Touch ID & Password", "Fingerprint, face, PIN and the password you use to log in."), U.Group(U.Link("Fingerprint", "ms-settings:signinoptions-launchfingerprintenrollment", 0xE928, U.Pink), U.Link("Password and PIN", "ms-settings:signinoptions", 0xE72E, U.Gray)));
+        return U.Page(U.Hero(0xE928, U.Pink, "Touch ID & Password", "Fingerprint, face, PIN and the password you use to log in."), U.Group(U.Link("Fingerprint", "ms-settings:signinoptions-launchfingerprintenrollment", 0xE928, U.Pink), U.Link("Password and PIN", "ms-settings:signinoptions", Emblem.KeyDots, U.Gray)));
     }
     static UIElement Users()
     {

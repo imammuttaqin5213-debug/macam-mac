@@ -27,7 +27,7 @@ static class Start
                 if (light && (only == "" || only == "widgets")) Widgets.Shots(n => App.Shot(System.IO.Path.Combine(dir, n + ".png")));
                 foreach (var p in Pages.All.Where(x => !x.Id.StartsWith("widgets") && (only == "" || only.Split(',').Contains(x.Id)) && (light || x.Id == "appearance" || x.Id == "general" || x.Id == "dock"))) { App.Win.Go(p.Id); App.Shot(System.IO.Path.Combine(dir, p.Id + (light ? "" : "-dark") + ".png")); }
             }
-            if (only == "" || only == "write") { Pages.CheckWrites(); Pages.CheckMore(); }
+            if (only == "" || only == "write") { Pages.CheckWrites(); Pages.CheckMore(); Emblem.Sheet(System.IO.Path.Combine(dir, "emblems.png")); }
             Console.WriteLine("pages " + Pages.All.Count);
         });
     }

@@ -118,7 +118,7 @@ The pictures show the light theme. The app pictures come from each app's self-ch
 
 Weather asks Windows for the location. It rounds the coordinates to two decimals and sends them to [Open-Meteo](https://open-meteo.com) for the forecast and to [BigDataCloud](https://www.bigdatacloud.com) for the name of the place. If you refuse location access, it shows the city of your time zone.
 
-Siri uses Google Gemini and works only with your own key. Google then receives what you ask, the files and the part of the screen you give it, the page you ask about in Safari, and the sentences you write for shortcuts and Safari extensions. Notify Me in Safari sends the text of the page you let it watch. Suggested file names and subtitles are made on the PC. Copied text in Spotlight stays in memory only, and what a password manager marks as private is left out.
+Siri uses Google Gemini and works only with your own key. Google then receives what you ask, the files and the part of the screen you give it, the page you ask about in Safari, and the sentences you write for shortcuts and Safari extensions. Notify Me in Safari sends the text of the page you let it watch. The logos on Safari's start page come from the sites themselves, not from a logo service. Suggested file names and subtitles are made on the PC. Copied text in Spotlight stays in memory only, and what a password manager marks as private is left out.
 
 ## What is here
 
