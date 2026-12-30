@@ -51,6 +51,8 @@ Untuk menghapus, klik dua kali **Uninstall.cmd**.
 - Open and upload dialogs show Finder.
 - The boxes that Windows shows itself (volume, quick settings, notifications, menus) take the colours of the widgets and change with them. The emoji and clipboard panel keeps its own look.
 - App Lock, window buttons on the left, the genie animation and translucent windows.
+- Every window that is made smaller goes to the middle of the screen as a rectangle of 960 x 640 points and keeps your own size when it already lies down. With the mod Rounder Windows all four corners are as round as in macOS; menus keep their small ones.
+- Notifications of Windows come as the logo of their app: it rises from behind the Dock, hops with a red glow and a badge, and shows the message on a glass card. Click it to open the app.
 
 ![The desktop with Photos and Music](screenshots/desktop-apps.png)
 
@@ -130,6 +132,7 @@ Siri uses Google Gemini and works only with your own key. Google then receives w
 | `mods/macos-tahoe-dock.wh.cpp` | The Windhawk mod: Liquid Glass dock, menu bar, notch, Control Center, Spotlight, desktop clock and widgets. Also sent to [windhawk-mods#8465](https://github.com/ramensoftware/windhawk-mods/pull/8465). |
 | `apps/` | The 37 WPF apps. |
 | `mods/finder-file-picker.wh.cpp` | The Windhawk mod that shows Finder in open and upload dialogs. |
+| `mods/rounder-windows.wh.cpp` | The Windhawk mod for the large round corners. The installer leaves it out, because it works inside `dwm.exe`: paste it into Windhawk as a new mod and add `dwm.exe` to the process inclusion list in the advanced settings. Close Chrome first and open it again afterwards. |
 | `mods/popup-colors.ps1` | The widget colours for the boxes of Windows, used with two styler mods by m417z from the Windhawk catalog. |
 | `mods/third-party/` | Changes to two catalog mods, MacOS Minimize Animation and Translucent Windows, and the scripts that apply them to the newest official source. |
 | `voice/` | The dock's voice helper (speech to text, then a command or an answer). |

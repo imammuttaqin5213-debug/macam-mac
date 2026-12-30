@@ -8517,6 +8517,7 @@ bool IsShellSurface(HWND w, bool* desktop) {
         kClockClass, kWidgetClass, kNotchClass, kLabelClass, L"#32768", L"Shell_TrayWnd",
         L"WindhawkMacTahoeSpotlight", L"WindhawkMacTahoePopover", L"WindhawkMacTahoeShot",
         L"WindhawkMacTahoeOverlay", L"WindhawkMacTahoeAppLock", L"WindhawkMacTahoeLights",
+        L"WindhawkMacTahoeHop",
         L"Shell_SecondaryTrayWnd", L"Windows.UI.Core.CoreWindow",
         L"XamlExplorerHostIslandWindow", L"TopLevelWindowForOverflowXamlIsland",
         L"NotifyIconOverflowWindow", L"ForegroundStaging", L"MultitaskingViewFrame",
@@ -9276,7 +9277,7 @@ void SetFinish(HWND h, WLook const& l, bool mono, std::vector<Gdiplus::RectF> co
 }
 
 
-void ShowWidgetImage(HWND hwnd, ClockImage const& img, POINT pos, bool widget = false) {
+void ShowWidgetImage(HWND hwnd, ClockImage const& img, POINT pos, bool widget = false, BYTE alpha = 255) {
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
     bi.bmiHeader.biWidth = img.w;
@@ -9284,7 +9285,6 @@ void ShowWidgetImage(HWND hwnd, ClockImage const& img, POINT pos, bool widget = 
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     void* bits = nullptr;
-    BYTE alpha = 255;
     HDC screen = GetDC(nullptr);
     HDC mem = CreateCompatibleDC(screen);
     HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
@@ -22936,7 +22936,7 @@ struct NotchState {
     float t = 0, v = 0;  // 0 closed .. 1 open, with a spring.
     float wide = 0;      // Closed notch widened for a live activity (0..1).
     float nf = 0;        // Closed notch grown into a notification (0..1).
-    ULONGLONG nfUntil = 0;
+    ULONGLONG nfUntil = 0, hopUntil = 0;
     NotifItem nfItem;
     std::wstring nfApp;
     std::shared_ptr<HdIcon> nfIcon;
@@ -23510,6 +23510,334 @@ void NotifPlaySound(NotifItem const& it) {
     }
 }
 
+// The logo of the app that sent a notification comes up from under the Dock, hops softly in the
+// middle of the screen's bottom with a red glow and a red badge, and goes down again.
+const wchar_t kHopClass[] = L"WindhawkMacTahoeHop";
+const float kHopIcon = 60, kHopHigh = 60, kHopSide = 46;   // Points: the logo, its first hop, room for the glow.
+const double kHopRise = 0.6, kHopRest = 2.2, kHopDown = 0.45;
+// How high each hop goes and how long it takes. As in the Dock of a Mac: the first as high as the
+// logo, then a half and a quarter of it, each shorter, like a ball. Here slower, and twice.
+const struct {
+    float high;
+    double time;
+} kHops[] = {{1, 0.95}, {0.5f, 0.65}, {0.25f, 0.42}, {1, 0.95}, {0.5f, 0.65}, {0.25f, 0.42}};
+const double kHopTime = kHopRise + 4.04 + kHopRest + kHopDown;
+
+struct HopPose {
+    float up = 0;      // -1 under the Dock .. 0 on the ground .. 1 the top of the first hop.
+    float squash = 0;  // Just landed.
+    float glow = 0;
+    float ring = -1;   // The red ring that runs out from where it landed, 0..1.
+};
+
+HopPose HopAt(double t) {
+    HopPose p;
+    if (t < kHopRise) {
+        const float k = (float)std::clamp(t / kHopRise, 0.0, 1.0), q = 1 - k;
+        p.up = -q * q * q;
+        p.glow = k;
+        return p;
+    }
+    t -= kHopRise;
+    int i = 0;
+    while (i < (int)std::size(kHops) && t >= kHops[i].time) {
+        t -= kHops[i++].time;
+    }
+    if (i < (int)std::size(kHops)) {
+        const float k = (float)(t / kHops[i].time);
+        p.up = kHops[i].high * 4 * k * (1 - k);
+        p.glow = 1 - 0.45f * p.up;
+        if (i > 0) {
+            p.squash = kHops[i - 1].high * std::max(0.0f, 1 - k * 6);
+            p.ring = std::min(1.0f, k * 1.3f);
+        }
+        return p;
+    }
+    const float k = (float)std::clamp((t - kHopRest) / kHopDown, 0.0, 1.0);
+    p.up = -k * k * k;
+    p.glow = 1 - k;
+    p.ring = t < 0.6 ? (float)(t / 0.6) : -1;
+    return p;
+}
+
+// One picture: the ground is at y = ground, both in pixels.
+void HopImage(ClockImage& img, HdIcon const& ic, HopPose const& p, int count, float s, int ground) {
+    using namespace Gdiplus;
+    std::fill(img.px.begin(), img.px.end(), 0);
+    Bitmap bmp(img.w, img.h, img.w * 4, PixelFormat32bppPARGB, (BYTE*)img.px.data());
+    Graphics g(&bmp);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+    const float cx = img.w / 2.0f, d = kHopIcon * s;
+    const float w = d * (1 + 0.07f * p.squash), h = d * (1 - 0.09f * p.squash);
+    const float bottom = ground - (p.up >= 0 ? p.up * kHopHigh * s : p.up * (img.h - ground + d));
+    auto glow = [&](float x, float y, float rx, float ry, int a) {
+        GraphicsPath e;
+        e.AddEllipse(x - rx, y - ry, 2 * rx, 2 * ry);
+        PathGradientBrush b(&e);
+        const Color cs[] = {Color(0, 255, 45, 60), Color((BYTE)(a * 0.38f), 255, 45, 60), Color((BYTE)a, 255, 59, 48)};
+        REAL at[] = {0, 0.45f, 1};
+        b.SetInterpolationColors(cs, at, 3);
+        g.FillPath(&b, &e);
+    };
+    const float lit = std::clamp(p.glow, 0.0f, 1.0f);
+    glow(cx, bottom - h / 2, d / 2 + (kHopSide - 4) * s, d / 2 + (kHopSide - 4) * s, (int)(235 * lit));
+    glow(cx, (float)ground, d * 0.8f, 9 * s, (int)(150 * lit));
+    if (p.ring >= 0 && p.ring < 1) {
+        const float rx = d * (0.35f + 0.75f * p.ring), ry = rx * 0.16f;
+        Pen pen(Color((BYTE)(170 * (1 - p.ring)), 255, 69, 58), 2 * s);
+        g.DrawEllipse(&pen, cx - rx, ground - ry, 2 * rx, 2 * ry);
+    }
+    Bitmap ib(ic.w, ic.h, ic.w * 4, PixelFormat32bppPARGB, (BYTE*)ic.px.data());
+    ImageAttributes ia;
+    ia.SetWrapMode(WrapModeTileFlipXY);
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    g.DrawImage(&ib, RectF(cx - w / 2, bottom - h, w, h), 0, 0, (REAL)ic.w, (REAL)ic.h, UnitPixel, &ia);
+    // The badge, as on a Mac: red with a white number.
+    const std::wstring n = count > 99 ? L"99+" : std::to_wstring(count);
+    const float bh = 21 * s, bw = bh + (n.size() - 1) * 7 * s, bx = cx + w / 2 - bw * 0.72f, by = bottom - h - bh * 0.3f;
+    GraphicsPath pill;
+    pill.AddArc(bx, by, bh, bh, 90, 180);
+    pill.AddArc(bx + bw - bh, by, bh, bh, 270, 180);
+    pill.CloseFigure();
+    SolidBrush red(Color(255, 255, 59, 48));
+    g.FillPath(&red, &pill);
+    FontFamily fam(L"Segoe UI");
+    StringFormat mid(StringFormat::GenericTypographic());
+    mid.SetAlignment(StringAlignmentCenter);
+    mid.SetLineAlignment(StringAlignmentCenter);
+    GraphicsPath text;
+    text.AddString(n.c_str(), -1, &fam, FontStyleBold, 13.5f * s, RectF(bx, by, bw, bh), &mid);
+    SolidBrush white(Color(255, 255, 255, 255));
+    g.FillPath(&white, &text);
+}
+
+struct HopState {
+    std::mutex lock;
+    std::wstring app;
+    std::shared_ptr<HdIcon> icon;
+    int count = 0;
+    ULONGLONG last = 0;
+    bool fresh = false, stop = false;
+    std::wstring name, title, body;
+    HANDLE wake = nullptr;
+};
+[[clang::no_destroy]] HopState g_hop;
+[[clang::no_destroy]] ModThread g_hopThread;
+
+LRESULT CALLBACK HopWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_MOUSEACTIVATE) {
+        return MA_NOACTIVATE;
+    }
+    if (m == WM_LBUTTONUP) {
+        std::wstring app;
+        {
+            std::lock_guard<std::mutex> lock(g_hop.lock);
+            app = g_hop.app;
+        }
+        LaunchAppArg(L"shell:AppsFolder\\" + app);
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+// What the notification says, on the widgets' glass, above the logo.
+const float kHopCardW = 380, kHopCardPad = 14;
+void HopCard(ClockImage* img, std::wstring const& name, std::wstring const& title, std::wstring const& body, float s) {
+    using namespace Gdiplus;
+    const float P = kHopCardPad, W = kHopCardW, x = P + 18, tw = W - 36, H = body.empty() ? 60 : 94;
+    auto bmp = WGlassCanvas((int)((W + 2 * P) * s), (int)((H + 2 * P) * s), s, {RectF(P, P, W, H)}, 22, 128, 0, true);
+    Graphics g(bmp.get());
+    WPaint w = WBegin(&g, s);
+    WText(w, name.c_str(), x, P + 9, tw - 60, 16, 10.5f, FontStyleRegular, kWDim);
+    WText(w, Tr(L"now", L"sekarang"), x, P + 9, tw, 16, 10.5f, FontStyleRegular, kWDim, 2);
+    WText(w, (title.empty() ? name : title).c_str(), x, P + 27, tw, 19, 13, FontStyleBold, kWWhite);
+    if (!body.empty()) {
+        Font f(w.text.get(), 12 * s, FontStyleRegular, UnitPixel);
+        SolidBrush b(kWWhite);
+        StringFormat two;
+        two.SetTrimming(StringTrimmingEllipsisWord);
+        two.SetFormatFlags(StringFormatFlagsLineLimit);
+        g.DrawString(body.c_str(), -1, &f, RectF((x - 2) * s, (P + 47) * s, (tw + 4) * s, 37 * s), &two, &b);
+    }
+    WidgetToImage(bmp.get(), img);
+}
+
+// An app without a logo: a blue tile with its first letter.
+std::shared_ptr<HdIcon> HopLetter(std::wstring const& name) {
+    using namespace Gdiplus;
+    auto ic = std::make_shared<HdIcon>();
+    ic->w = ic->h = 128;
+    ic->px.resize(128 * 128 * 4);
+    ic->failed = false;
+    Bitmap b(128, 128, 512, PixelFormat32bppPARGB, ic->px.data());
+    Graphics g(&b);
+    WPaint w = WBegin(&g, 1);
+    WFill(w, 8, 8, 112, 112, 26, Color(255, 10, 132, 255));
+    const wchar_t ch[2] = {name.empty() ? L'!' : (wchar_t)towupper(name[0]), 0};
+    WText(w, ch, 8, 8, 112, 112, 62, FontStyleBold, Color(255, 255, 255, 255), 1);
+    return ic;
+}
+
+void HopThreadProc() {
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = HopWndProc;
+    wc.hInstance = g_hInst;
+    wc.lpszClassName = kHopClass;
+    wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
+    RegisterClassW(&wc);
+    const auto flush = (HRESULT(WINAPI*)())GetProcAddress(
+        LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "DwmFlush");
+    for (;;) {
+        WaitForSingleObject(g_hop.wake, INFINITE);
+        std::shared_ptr<HdIcon> ic;
+        int count = 1;
+        std::wstring name, title, body;
+        auto take = [&] {   // A new notification, or false.
+            std::lock_guard<std::mutex> lock(g_hop.lock);
+            const bool was = g_hop.fresh;
+            ic = g_hop.icon;
+            count = g_hop.count;
+            name = g_hop.name;
+            title = g_hop.title;
+            body = g_hop.body;
+            g_hop.fresh = false;
+            return was;
+        };
+        auto stopping = [] {
+            std::lock_guard<std::mutex> lock(g_hop.lock);
+            return g_hop.stop;
+        };
+        if (stopping()) {
+            break;
+        }
+        HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+        MONITORINFO mi{sizeof(mi)};
+        RECT tr{};
+        if (!take() || !ic || !tray || !GetWindowRect(tray, &tr) ||
+            !GetMonitorInfoW(MonitorFromWindow(tray, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+            continue;
+        }
+        const float s = GetDpiForWindow(tray) / 96.0f;
+        const RECT m = mi.rcMonitor;
+        // It stands just above the Dock, or at the screen's edge while the Dock is hidden.
+        const int ground = std::clamp<int>(tr.top - (int)(6 * s), m.bottom - (int)(150 * s), m.bottom - (int)(12 * s));
+        ClockImage img;
+        img.w = (int)((kHopIcon + 2 * kHopSide) * s);
+        const int above = (int)((kHopHigh + kHopIcon + kHopSide) * s);
+        img.h = above + m.bottom - ground;
+        img.px.resize((size_t)img.w * img.h);
+        const POINT pos{(m.left + m.right - img.w) / 2, ground - above};
+        // Behind the Dock, over the apps.
+        HWND h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, kHopClass, L"",
+                                 WS_POPUP, pos.x, pos.y, img.w, img.h, nullptr, nullptr, g_hInst, nullptr);
+        if (!h) {
+            continue;
+        }
+        SetWindowPos(h, tray, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        HWND cardWnd = nullptr;
+        ClockImage card;
+        double cardAt = 0;
+        int cardShown = -1;
+        auto newCard = [&] {
+            if (cardWnd) {
+                DestroyWindow(cardWnd);
+            }
+            cardWnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, kHopClass, L"",
+                                      WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_hInst, nullptr);
+            HopCard(&card, name, title, body, s);
+            cardAt = NowSec();
+            cardShown = -1;
+        };
+        WidgetTheme theme(true);
+        double start = NowSec();
+        for (;;) {
+            double t = NowSec() - start;
+            if (t >= kHopTime || stopping()) {
+                break;
+            }
+            // Another one while it is up: it hops anew, without going down first.
+            if (t > kHopRise && take()) {
+                start = NowSec() - kHopRise;
+                t = kHopRise;
+                newCard();
+            }
+            if (!cardWnd && t > kHopRise * 0.7) {
+                newCard();
+            }
+            HopImage(img, *ic, HopAt(t), count, s, above);
+            ShowWidgetImage(h, img, pos);
+            if (cardWnd) {
+                // It comes up softly, and goes with the logo.
+                const double in = std::clamp((NowSec() - cardAt) / 0.32, 0.0, 1.0);
+                const double out = std::clamp((kHopTime - t) / kHopDown, 0.0, 1.0);
+                const double k = (1 - std::pow(1 - in, 3)) * out;
+                if (const int a = (int)(255 * k); a != cardShown) {
+                    cardShown = a;
+                    const int top = ground - (int)((kHopHigh + kHopIcon + 16 - kHopCardPad) * s) - card.h;
+                    ShowWidgetImage(cardWnd, card, {(m.left + m.right - card.w) / 2, top + (int)((1 - k) * 14 * s)}, false,
+                                    (BYTE)a);
+                }
+            }
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                DispatchMessageW(&msg);
+            }
+            const double drawn = NowSec();
+            if (!flush || FAILED(flush()) || NowSec() - drawn < 0.002) {
+                Sleep(8);   // The screen is off.
+            }
+        }
+        if (cardWnd) {
+            DestroyWindow(cardWnd);
+        }
+        DestroyWindow(h);
+    }
+    UnregisterClassW(kHopClass, g_hInst);
+}
+
+// False when the notch has to show it: Windows' animations are off.
+bool HopNow(NotifItem const& it, std::wstring const& name, std::shared_ptr<HdIcon> const& icon) {
+    BOOL anim = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
+    if (!anim) {
+        return false;
+    }
+    if (!g_hop.wake) {
+        g_hop.wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_hop.lock);
+        const ULONGLONG now = GetTickCount64();
+        g_hop.count = it.aumid == g_hop.app && now - g_hop.last < 60000 ? g_hop.count + 1 : 1;
+        g_hop.last = now;
+        g_hop.app = it.aumid;
+        g_hop.icon = !icon || icon->failed || icon->w < 1 || icon->blank ? HopLetter(name) : icon;
+        g_hop.name = name;
+        g_hop.title = it.title;
+        g_hop.body = it.body;
+        g_hop.fresh = true;
+        g_hop.stop = false;
+    }
+    if (!g_hopThread.joinable()) {
+        g_hopThread.start(HopThreadProc);
+    }
+    SetEvent(g_hop.wake);
+    return true;
+}
+
+void StopHop() {
+    if (!g_hopThread.joinable()) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_hop.lock);
+        g_hop.stop = true;
+    }
+    SetEvent(g_hop.wake);
+    g_hopThread.join();
+}
+
 bool NotchNextNotif() {
     NotifItem it;
     {
@@ -23523,6 +23851,10 @@ bool NotchNextNotif() {
     g_notch.nfItem = it;
     g_notch.nfApp = NotifAppName(it.aumid);
     g_notch.nfIcon = SpotIcon(it.aumid);
+    if (HopNow(it, g_notch.nfApp, g_notch.nfIcon)) {
+        g_notch.hopUntil = GetTickCount64() + 5000;   // The next one waits until this could be read.
+        return true;
+    }
     g_notch.nfPic.reset();
     if (!it.pic.empty() && GetFileAttributesW(it.pic.c_str()) != INVALID_FILE_ATTRIBUTES) {
         std::shared_ptr<Gdiplus::Bitmap> b(Gdiplus::Bitmap::FromFile(it.pic.c_str()));
@@ -23792,11 +24124,12 @@ DWORD WINAPI NotifWorker(LPVOID) {
                 g_notifRing = true;
                 posted = true;
             }
-            if (allow < 2 || !NfParse(payload, it)) {
+            if (allow < 2) {
                 continue;
             }
+            NfParse(payload, it);   // Without words the app's logo comes all the same.
             std::lock_guard<std::mutex> lock(g_notifLock);
-            if (g_notifQ.size() < 6) {
+            if (g_notifQ.size() < 20) {
                 g_notifQ.push_back(std::move(it));
                 posted = true;
             }
@@ -23885,6 +24218,7 @@ void NotifStart(HWND notch) {
 }
 
 void NotifStop() {
+    StopHop();
     if (g_notifHook) {
         UnhookWinEvent(g_notifHook);
         g_notifHook = nullptr;
@@ -25180,7 +25514,7 @@ LRESULT CALLBACK NotchWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_notifRing.exchange(false)) {
             NotifPlaySound(NotifItem{});
         }
-        if (!g_notch.open && g_notch.nfUntil <= GetTickCount64()) {
+        if (std::max(g_notch.nfUntil, g_notch.hopUntil) <= GetTickCount64()) {
             NotchNextNotif();
         }
         return 0;
@@ -25447,7 +25781,7 @@ LRESULT CALLBACK NotchWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     g_notch.nfUntil = 0;
                     NotchAnimate();
                 }
-                if (!g_notch.open && !g_notch.nfUntil) {
+                if (!g_notch.nfUntil && g_notch.hopUntil <= now) {
                     NotchNextNotif();
                 }
                 if (g_notch.chargeUntil && now >= g_notch.chargeUntil) {
@@ -27473,6 +27807,18 @@ bool LightSample(Light& t) {
     return true;
 }
 
+// How round Windows draws its windows: 8 points, or the number of the mod Rounder Windows while that is on.
+float LightCorner() {
+    const std::wstring key = L"SOFTWARE\\Windhawk\\Engine\\Mods\\local@rounder-windows";
+    DWORD off = 1, r = 26, n = sizeof(DWORD);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), L"Disabled", RRF_RT_REG_DWORD, nullptr, &off, &n) || off) {
+        return 8;
+    }
+    n = sizeof(DWORD);
+    RegGetValueW(HKEY_LOCAL_MACHINE, (key + L"\\Settings").c_str(), L"radius", RRF_RT_REG_DWORD, nullptr, &r, &n);
+    return (float)std::min<DWORD>(r, 40);
+}
+
 // The picture: the title bar's own color over the old buttons, then circles.
 void LightImage(Light const& t, LONG_PTR style, ClockImage* img) {
     using namespace Gdiplus;
@@ -27483,7 +27829,7 @@ void LightImage(Light const& t, LONG_PTR style, ClockImage* img) {
     img->w = W;
     img->h = H;
     img->px.resize((size_t)W * H);
-    const float rad = t.zoomed ? 0 : 8 * s;  // Windows 11 rounds the corner.
+    const float rad = t.zoomed ? 0 : LightCorner() * s;  // Windows rounds the corner.
     const int edge = t.zoomed ? 0 : 1;       // And draws a thin border.
     for (int y = 0; y < H; y++) {
         const uint32_t c = t.strip[std::min<size_t>(y, t.strip.size() - 1)];

@@ -91,6 +91,8 @@ static DWORD WINAPI MacZoomThread(LPVOID param) {
             if (!own) pics = MacHalves(now.data(), tw, th);
             if (covered) olds = MacHalves(d->old.data(), fw, fh);
             std::vector<DWORD> line(fullW);
+            // Getting small: round corners all the way.
+            const int round = IsZoomed(h) ? 0 : MulDiv(MacCornerPoints(), GetDpiForWindow(h), 96);
             const double start = MacNow();
             for (bool first = true, last = false; !last; first = false) {
                 const double k = first ? 0 : std::min((MacNow() - start) / 240, 1.0);
@@ -108,6 +110,19 @@ static DWORD WINAPI MacZoomThread(LPVOID param) {
                     DWORD* old = part > 0 ? line.data() : row;
                     MacRow(old, sw, 0, (float)sw, olds, v, (float)fh / sh, 1);
                     if (part > 0) for (int x = 0; x < sw; x++) row[x] = MacFade(row[x], part) + MacFade(old[x], 256 - part);
+                }
+                const int c = std::min({round, sw / 2, sh / 2});
+                for (int y = 0; y < c; y++) {
+                    for (int x = 0; x < c; x++) {
+                        const int in = (int)(std::clamp(c + 0.5f - hypotf(c - x - 0.5f, c - y - 0.5f), 0.0f, 1.0f) * 256);
+                        if (in >= 256) break;
+                        for (int yy : {y, sh - 1 - y}) {
+                            for (int xx : {x, sw - 1 - x}) {
+                                DWORD& p = bits[(size_t)yy * fullW + xx];
+                                p = MacFade(p, in);
+                            }
+                        }
+                    }
                 }
                 show({r.left, r.top, r.left + sw, r.top + sh});
                 if (first && !covered) ShowWindow_Original(ghost, SW_SHOWNOACTIVATE);
@@ -128,6 +143,26 @@ static DWORD WINAPI MacZoomThread(LPVOID param) {
     return 0;
 }
 
+// A window that gets small again becomes a rectangle lying down, like a macOS app: 960 x 640 points
+// in the middle of the screen. One that already has such a shape keeps its size and only goes to the middle.
+static void MacLieDown(HWND hWnd) {
+    if (IsZoomed(hWnd) || IsIconic(hWnd) || !(GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_THICKFRAME)) return;
+    DPI_AWARENESS_CONTEXT old = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hWnd));
+    RECT r{};
+    MONITORINFO mi{sizeof(mi)};
+    if (GetWindowRect(hWnd, &r) && GetMonitorInfoW(MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+        const RECT& a = mi.rcWork;
+        const int aw = a.right - a.left, ah = a.bottom - a.top, w = r.right - r.left, h = r.bottom - r.top;
+        int nw = w, nh = h;
+        if (w * 5 < h * 6 || h * 100 > ah * 90 || w * 100 > aw * 95) {
+            nh = std::min({MulDiv(640, GetDpiForWindow(hWnd), 96), ah * 84 / 100, aw * 84 / 100 * 2 / 3});
+            nw = nh * 3 / 2;
+        }
+        SetWindowPos(hWnd, nullptr, a.left + (aw - nw) / 2, a.top + (ah - nh) / 2, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (old) SetThreadDpiAwarenessContext(old);
+}
+
 // Runs act (the real maximize or restore) with the window hidden, then zooms.
 template <class F>
 static auto MacZoom(HWND hWnd, F act) -> decltype(act()) {
@@ -143,6 +178,7 @@ static auto MacZoom(HWND hWnd, F act) -> decltype(act()) {
         else d->old.clear();
     }
     if (old) SetThreadDpiAwarenessContext(old);
+    const bool big = IsZoomed(hWnd);
     if (!known) return act();
     SetPropW(hWnd, L"MacZoomBusy", (HANDLE)1);
     MacGenieSetDwmTransitions(hWnd, FALSE);
@@ -155,6 +191,7 @@ static auto MacZoom(HWND hWnd, F act) -> decltype(act()) {
         delete mine;
     }
     auto res = act();
+    if (big) MacLieDown(hWnd);
     SetEvent(d->done);
     if (!runs) MacZoomEnd(hWnd);
     return res;

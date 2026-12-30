@@ -85,10 +85,21 @@ void MacGenieFillGlass(HWND hWnd, DWORD* px, size_t n) {
     }
 }
 
-// The round corners of a window are see-through: 8 points in Windows 11, more in a Mac app.
+// How round Windows draws its windows: 8 points, or the number of our mod Rounder Windows while that is on.
+int MacCornerPoints() {
+    DWORD off = 1, r = 8, n = sizeof(DWORD);
+    const DWORD how = RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY;
+    const wchar_t key[] = L"SOFTWARE\\Windhawk\\Engine\\Mods\\local@rounder-windows";
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"Disabled", how, nullptr, &off, &n) || off) return 8;
+    n = sizeof(DWORD);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, (std::wstring(key) + L"\\Settings").c_str(), L"radius", how, nullptr, &r, &n)) return 26;
+    return std::clamp((int)r, 0, 40);
+}
+
+// The round corners of a window are see-through.
 void MacGenieRoundCorners(HWND hWnd, DWORD* px, int w, int h) {
     int r = (int)(INT_PTR)GetPropW(hWnd, L"MacamMacRound");
-    if (!r && !IsZoomed(hWnd)) r = MulDiv(8, GetDpiForWindow(hWnd), 96);
+    if (!r && !IsZoomed(hWnd)) r = MulDiv(MacCornerPoints(), GetDpiForWindow(hWnd), 96);
     if (r <= 0 || r * 2 > w || r * 2 > h) return;
     for (int y = 0; y < r; y++) {
         for (int x = 0; x < r; x++) {
