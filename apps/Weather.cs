@@ -22,7 +22,7 @@ using Side = System.Windows.Controls.Dock;
 static class Start
 {
     [STAThread]
-    static int Main(string[] a) { if (a.Contains("--widget")) return WeatherWin.Brief(); return App.Run(a, "Weather", x => { var w = new WeatherWin(); App.Win = w; return w; }, dir => ((WeatherWin)App.Win).Check(dir)); }
+    static int Main(string[] a) { if (a.Contains("--widget")) return WeatherWin.Brief(); U.SideMark = 2; return App.Run(a, "Weather", x => { var w = new WeatherWin(); App.Win = w; return w; }, dir => ((WeatherWin)App.Win).Check(dir)); }
 }
 
 class City { public string Name, Region; public double Lat, Lon; public bool Me; public string Head { get { return Me ? "My Location" : Name; } } }

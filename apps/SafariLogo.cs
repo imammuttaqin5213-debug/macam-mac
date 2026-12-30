@@ -51,31 +51,51 @@ static class SiteLogo
 
     public static BitmapSource Fetch(Uri site)
     {
-        var root = new Uri(site.GetLeftPart(UriPartial.Authority) + "/"); var list = new List<string>(); string own; if (Own.TryGetValue(site.Host, out own)) list.Add(own);
-        else { try { var at = root; var html = Encoding.UTF8.GetString(Get(ref at, 900000)); list = Named(html, at); } catch (WebException) { } list.Add(new Uri(root, "apple-touch-icon.png").AbsoluteUri); }
-        list.Add(new Uri(root, "favicon.ico").AbsoluteUri); BitmapSource best = null;
-        foreach (var x in list.Distinct().Take(7)) { BitmapSource s; try { var u = new Uri(x); s = Read(Get(ref u, 3000000)); } catch (WebException) { continue; } catch (IOException) { continue; } if (s != null && (best == null || s.PixelWidth > best.PixelWidth)) best = s; if (best != null && best.PixelWidth >= 120) break; }
-        return best;
+        string own; if (Own.TryGetValue(site.Host, out own)) return Best(new[] { own }, null);
+        var best = Site_(new Uri(site.GetLeftPart(UriPartial.Authority) + "/")); if (Good(best)) return best;
+        // Two public collections, then the site one level up (web.whatsapp.com has its logo at whatsapp.com). They get the name of the website, nothing else.
+        var p = site.Host.Split('.'); bool local = p.Length < 2 || site.IsLoopback || site.HostNameType != UriHostNameType.Dns || Regex.IsMatch(site.Host, @"\.(local|lan|home|internal|test)$"); if (local) return best; var hosts = new List<string> { site.Host }; int least = p.Length > 2 && p[p.Length - 2].Length <= 3 && p[p.Length - 1].Length == 2 ? 3 : 2; if (p.Length > least) hosts.Add(string.Join(".", p.Skip(p.Length - least)));
+        foreach (var h in hosts) { if (h != site.Host) { var up = Site_(new Uri("https://" + h + "/")); if (up != null && (best == null || up.PixelWidth > best.PixelWidth)) best = up; if (Good(best)) return best; } best = Best(new[] { "https://www.google.com/s2/favicons?sz=256&domain=" + h, "https://icons.duckduckgo.com/ip3/" + h + ".ico" }, best); if (Good(best)) return best; } return best;
+    }
+    static bool Good(BitmapSource s) { return s != null && s.PixelWidth >= 120; }
+    static BitmapSource Best(IEnumerable<string> list, BitmapSource best) { foreach (var x in list) { BitmapSource s; try { var u = new Uri(x); s = Read(Get(ref u, 3000000)); } catch (WebException) { continue; } catch (IOException) { continue; } if (s != null && (best == null || s.PixelWidth > best.PixelWidth)) best = s; if (Good(best)) break; } return best; }
+    // What the site says itself: its page, its manifest for apps, and the two usual places.
+    static BitmapSource Site_(Uri root)
+    {
+        var list = new List<string>(); try { var at = root; var html = Encoding.UTF8.GetString(Get(ref at, 900000)); list = Named(html, at); var m = Regex.Matches(html, @"<link\b[^>]*>", RegexOptions.IgnoreCase).Cast<Match>().FirstOrDefault(x => Attr(x.Value, "rel").ToLowerInvariant() == "manifest"); Uri f; if (m != null && Uri.TryCreate(at, Attr(m.Value, "href"), out f) && f.Scheme.StartsWith("http")) list.InsertRange(Math.Min(1, list.Count), Manifest(Encoding.UTF8.GetString(Get(ref f, 300000)), f)); } catch (WebException) { } catch (IOException) { }
+        list.Add(new Uri(root, "apple-touch-icon.png").AbsoluteUri); list.Add(new Uri(root, "favicon.ico").AbsoluteUri); return Best(list.Distinct().Take(8), null);
+    }
+    public static List<string> Manifest(string json, Uri at)
+    {
+        try { var o = Ai.Json.DeserializeObject(json) as Dictionary<string, object>; return o == null ? new List<string>() : Ai.List(o, "icons").OfType<Dictionary<string, object>>().Where(i => !Ai.S(i, "purpose").Contains("monochrome") && !Ai.S(i, "src").EndsWith(".svg") && Ai.S(i, "src") != "").OrderBy(i => { int z; return int.TryParse(Regex.Match(Ai.S(i, "sizes"), @"\d+").Value, out z) ? Math.Abs(z - 256) : 9999; }).Select(i => { Uri u; return Uri.TryCreate(at, Ai.S(i, "src"), out u) && u.Scheme.StartsWith("http") ? u.AbsoluteUri : ""; }).Where(x => x != "").Take(2).ToList(); } catch (ArgumentException) { return new List<string>(); } catch (InvalidOperationException) { return new List<string>(); }
     }
 }
 
 partial class SafariWin
 {
-    readonly Dictionary<string, BitmapSource> logos = new Dictionary<string, BitmapSource>(); readonly HashSet<string> asked = new HashSet<string>(); readonly Dictionary<string, Action<BitmapSource>> faces = new Dictionary<string, Action<BitmapSource>>();   // The tile that is on the page now: the page may be drawn again while a logo is on its way.
+    readonly Dictionary<string, BitmapSource> logos = new Dictionary<string, BitmapSource>(); readonly HashSet<string> asked = new HashSet<string>(); readonly Dictionary<string, Action<BitmapSource>> faces = new Dictionary<string, Action<BitmapSource>>();   // The tiles that wait for a logo: the page may be drawn again while it is on its way.
+    static readonly uint[] Letters = { 0xFC6100, 0xF8AE05, 0x5F2ACD, 0x2F6FED, 0x23A559, 0xE0245E, 0x0FA3B1, 0x8E5BD9 };
     static string LogoFile(string host) { var f = IconFile(host); return f.Substring(0, f.Length - 4) + "-hd.png"; }
 
     // The picture on a tile of the start page; the site is asked once, and again after a month.
-    Border Face(string title, string url)
+    Border Face(string title, string url) { return Face(title, url, 72, 19); }
+    public Border Face(string title, string url, double z, double round)
     {
-        var host = Tab.HostOf(url); BitmapSource s; var f = LogoFile(host); var tile = new Border { Width = 66, Height = 66, CornerRadius = new CornerRadius(16) }; RenderOptions.SetBitmapScalingMode(tile, BitmapScalingMode.HighQuality);
+        var host = Tab.HostOf(url); BitmapSource s; var f = LogoFile(host); var tile = new Border { Width = z, Height = z, CornerRadius = new CornerRadius(round) }; RenderOptions.SetBitmapScalingMode(tile, BitmapScalingMode.HighQuality);
         if (!logos.TryGetValue(host, out s) && host != "" && File.Exists(f)) U.Try(() => { if ((s = SiteLogo.Read(File.ReadAllBytes(f))) != null) logos[host] = s; });
         Action<BitmapSource> put = p =>
         {
-            tile.BorderThickness = new Thickness(1); U.Dyn(tile, Border.BorderBrushProperty, "Line"); if (SiteLogo.Full(p)) { tile.Child = null; tile.Background = new ImageBrush(p) { Stretch = Stretch.UniformToFill }; return; }
-            tile.Background = Brushes.White; tile.Child = Mid(U.Pic(p, p.PixelWidth < 64 ? 34 : 46));
+            if (SiteLogo.Full(p)) { tile.Child = null; tile.Background = new ImageBrush(p) { Stretch = Stretch.UniformToFill }; return; }
+            if (z > 20) U.Dyn(tile, Border.BackgroundProperty, "Tile"); else tile.Background = Brushes.White; tile.Child = Mid(U.Pic(p, z * (p.PixelWidth < 64 ? .5 : .72)));
         };
-        faces[host] = put; if (s != null) put(s); else { var i = IconOf(host); if (i != null) tile.Child = Mid(U.Pic(i, 34)); else tile.Child = Mid(U.T(title == "" ? "?" : char.ToUpper(title[0]) + "", 28, true, "Text2")); U.Dyn(tile, Border.BackgroundProperty, "Ctl"); }
-        Uri u; if (secret || SiteLogo.Off || !Uri.TryCreate(url, UriKind.Absolute, out u) || !U.IsWeb(url) || s != null && File.GetLastWriteTime(f) > DateTime.Now.AddDays(-30) || !asked.Add(host)) return tile;
-        U.Async(() => SiteLogo.Fetch(u), p => { if (p == null) return; logos[host] = p; U.Try(() => { Directory.CreateDirectory(Path.GetDirectoryName(f)); File.WriteAllBytes(f, SiteLogo.Png(p)); }); faces[host](p); }, e => App.Log(e)); return tile;
+        if (s != null) put(s); else { Action<BitmapSource> other; faces.TryGetValue(host, out other); faces[host] = other + put; var i = IconOf(host); if (i != null) { tile.Child = Mid(U.Pic(i, z * .5)); U.Dyn(tile, Border.BackgroundProperty, "Tile"); } else { var n = U.T(title == "" ? "?" : char.ToUpper(title[0]) + "", z * .53); n.Foreground = Brushes.White; n.FontWeight = FontWeights.Light; tile.Child = Mid(n); tile.Background = U.B(Letters[host.Sum(c => c) % Letters.Length]); } }
+        Uri u; if (secret || SiteLogo.Off || !Uri.TryCreate(url, UriKind.Absolute, out u) || !U.IsWeb(url) || s != null && File.GetLastWriteTime(f) > DateTime.Now.AddDays(s.PixelWidth >= 120 ? -30 : -3) || !asked.Add(host)) return tile;
+        U.Async(() => SiteLogo.Fetch(u), p => { if (p == null) return; logos[host] = p; U.Try(() => { Directory.CreateDirectory(Path.GetDirectoryName(f)); File.WriteAllBytes(f, SiteLogo.Png(p)); }); Action<BitmapSource> wait; if (faces.TryGetValue(host, out wait)) wait(p); faces.Remove(host); }, e => App.Log(e)); return tile;
+    }
+    // A website of one's own: its logo and name come by themselves while the address is typed.
+    void AddFav()
+    {
+        var a = K.Field("", "Website"); var n = K.Field("", "Name"); n.Margin = new Thickness(0, 8, 0, 0); var spot = new Border { Width = 72, Height = 72, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 14), CornerRadius = new CornerRadius(19) }; U.Dyn(spot, Border.BackgroundProperty, "Ctl"); bool own = false, mine = false; var wait = X.Later(() => { var u = Address(a.Text); if (Tab.HostOf(u) == "" || u.StartsWith(Engine.Split('|')[1])) return; spot.Background = Brushes.Transparent; spot.Child = Face(Tab.HostOf(u), u); if (!own) { mine = true; n.Text = SiteName(Tab.HostOf(u)); mine = false; } }, 500); a.TextChanged += (s, e) => X.Again(wait); n.TextChanged += (s, e) => { if (!mine) own = n.Text != ""; };
+        Ask("Add Favorite", "", "Add", () => { var u = Address(a.Text.Trim()); if (a.Text.Trim() == "") return; if (u.StartsWith(Engine.Split('|')[1])) { Tell("That is not a website", "Type an address like tokopedia.com."); return; } marks.Add(new Mark { Kind = "fav", Title = n.Text.Trim() == "" ? SiteName(Tab.HostOf(u)) : n.Text.Trim(), Url = u }); Later(); Home_(); }, K.Form(spot, K.Hint(a, "tokopedia.com"), K.Hint(n, "Name")), "Cancel", null, 320);
     }
 }

@@ -27540,38 +27540,58 @@ void LightImage(Light const& t, LONG_PTR style, ClockImage* img) {
     }
     const Color on[] = {Color(255, 254, 188, 46), Color(255, 40, 200, 64), Color(255, 255, 95, 87)};
     const bool can[] = {(style & WS_MINIMIZEBOX) != 0, (style & WS_MAXIMIZEBOX) != 0, true};
-    const float d0 = 13.5f * s, cy = t.mac ? H / 2.0f : std::min(H / 2.0f, 22 * s);
+    // Measured in pictures of macOS 27, from above to below, then the rim. The last two rows
+    // are clear glass on a light and on a dark bar.
+    static const uint32_t kGlass[][7] = {
+        {0xF6B324, 0xFBBA29, 0xFDC029, 0xFDC837, 0xFDD243, 0xF8CC3C, 0x9D3009},
+        {0x5AC822, 0x61CF29, 0x6FD042, 0x81D559, 0x98D977, 0x8FD26C, 0x095309},
+        {0xFB6A61, 0xFE6F64, 0xFA7368, 0xFA7E76, 0xF78F87, 0xF3867D, 0xC50A0B},
+        {0xF1F2F3, 0xF5F6F7, 0xEFEFF3, 0xF2F2F6, 0xF6F7F8, 0xEFF0F1, 0xAAABB0},
+        {0x5E5E62, 0x626266, 0x5A5A5E, 0x5F5F63, 0x6C6C70, 0x68686C, 0x2A2A2D}};
+    const float d0 = (g_macStyle <= 1 ? 14 : 13.5f) * s, cy = t.mac ? H / 2.0f : std::min(H / 2.0f, 22 * s);
     for (int i = 0; i < 3; i++) {
         if (!has[i]) {
             continue;
         }
         const bool lit = can[i] && (t.active || t.hover);
         const float d = d0 * (i == t.press && can[i] ? 1 + 0.22f * t.grown : 1);
-        SolidBrush b(lit ? on[i] : off);
-        g.FillEllipse(&b, at[i] - d / 2, cy - d / 2, d, d);
-        if (g_macStyle == 0) {
-            // macOS 27: a drop of Liquid Glass. Darker towards the rim, light from above
-            // and a glow where it gathers below.
-            GraphicsPath p;
-            p.AddEllipse(at[i] - d / 2, cy - d / 2, d, d);
-            PathGradientBrush deep(&p);
-            INT n = 1;
-            const Color rim(lit ? 105 : 40, lit ? on[i].GetR() / 3 : 0, lit ? on[i].GetG() / 3 : 0, 0);
-            deep.SetCenterColor(Color(0, 0, 0, 0));
-            deep.SetSurroundColors(&rim, &n);
-            deep.SetFocusScales(0.55f, 0.55f);
-            g.FillPath(&deep, &p);
-            GraphicsPath low;
-            low.AddEllipse(at[i] - d * 0.36f, cy + d * 0.02f, d * 0.72f, d * 0.46f);
-            PathGradientBrush glow(&low);
-            const Color none(0, 255, 255, 255);
-            n = 1;
-            glow.SetCenterColor(Color(lit ? 130 : 50, 255, 255, 255));
-            glow.SetSurroundColors(&none, &n);
-            g.FillPath(&glow, &low);
-            LinearGradientBrush top(PointF(0, cy - d * 0.46f), PointF(0, cy + d * 0.02f),
-                                    Color(lit ? 190 : 90, 255, 255, 255), Color(0, 255, 255, 255));
-            g.FillEllipse(&top, at[i] - d * 0.31f, cy - d * 0.44f, d * 0.62f, d * 0.4f);
+        const float px = at[i] - d / 2, py = cy - d / 2;
+        if (g_macStyle <= 1) {
+            // macOS 26 and 27: a drop of Liquid Glass, lit from below, with a dark rim at its
+            // sides and a breath of its color under it. Clear glass when it is out of use.
+            const uint32_t* c = kGlass[lit ? i : dark ? 4 : 3];
+            auto col = [](uint32_t rgb, int a) { return Color(a, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255); };
+            if (lit) {
+                GraphicsPath p;
+                p.AddEllipse(px - 1.7f * s, py - 0.5f * s, d + 3.4f * s, d + 3.4f * s);
+                PathGradientBrush glow(&p);
+                const Color glows[] = {col(c[4], 0), col(c[4], 100), col(c[4], 100)};
+                REAL to[] = {0, 0.3f, 1};
+                glow.SetInterpolationColors(glows, to, 3);
+                g.FillPath(&glow, &p);
+            }
+            LinearGradientBrush body(PointF(0, py - 0.5f), PointF(0, py + d + 0.5f), Color(), Color());
+            Color stops[6];
+            for (int k = 0; k < 6; k++) {
+                stops[k] = col(c[k], 255);
+            }
+            const REAL to[] = {0, 0.15f, 0.36f, 0.5f, 0.8f, 1};
+            body.SetInterpolationColors(stops, to, 6);
+            g.FillEllipse(&body, px, py, d, d);
+            // Faint above and below, dark at the sides, with a softer line of it inside.
+            auto rim = [&](int ends, int side, float in, float wide) {
+                LinearGradientBrush line(PointF(0, py - 0.5f), PointF(0, py + d + 0.5f), Color(), Color());
+                const Color cs[] = {col(c[6], ends), col(c[6], side), col(c[6], ends)};
+                const REAL at3[] = {0, 0.5f, 1};
+                line.SetInterpolationColors(cs, at3, 3);
+                Pen pen(&line, wide * s);
+                g.DrawEllipse(&pen, px + in * s, py + in * s, d - 2 * in * s, d - 2 * in * s);
+            };
+            rim(26, 74, 0.7f, 0.9f);
+            rim(lit ? 40 : 90, 235, 0.3f, 0.6f);
+        } else {
+            SolidBrush b(lit ? on[i] : off);
+            g.FillEllipse(&b, px, py, d, d);
         }
         if (g_macStyle == 3) {
             // Leopard: a drop of glass, light above and a glow below.
@@ -27582,9 +27602,10 @@ void LightImage(Light const& t, LONG_PTR style, ClockImage* img) {
             gloss.SetInterpolationColors(c, p, 4);
             g.FillEllipse(&gloss, at[i] - d / 2, cy - d / 2, d, d);
         }
-        Pen ring(Color(g_macStyle == 3 ? 130 : 36, 0, 0, 0), 0.75f * s);
-        g.DrawEllipse(&ring, at[i] - d / 2 + 0.4f * s, cy - d / 2 + 0.4f * s, d - 0.8f * s,
-                      d - 0.8f * s);
+        if (g_macStyle >= 2) {
+            Pen ring(Color(g_macStyle == 3 ? 130 : 36, 0, 0, 0), 0.75f * s);
+            g.DrawEllipse(&ring, px + 0.4f * s, py + 0.4f * s, d - 0.8f * s, d - 0.8f * s);
+        }
         if (!t.hover || !can[i]) {
             continue;
         }
@@ -28101,7 +28122,7 @@ LRESULT CALLBACK LightWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_LBUTTONDOWN: {
             down = circle();
             SetCapture(hwnd);
-            if (g_macStyle == 0 && down != 3) {
+            if (g_macStyle <= 1 && down != 3) {
                 t->press = down;
                 SetTimer(hwnd, 27, 15, nullptr);
             }

@@ -14,7 +14,7 @@ using System.Windows.Media;
 static class Start
 {
     [STAThread]
-    static int Main(string[] a) { U.SideTone = 0xEDECEA; return App.Run(a, "Music", x => { var w = new MusicWin(x); App.Win = w; return w; }, dir => ((MusicWin)App.Win).Check(dir)); }
+    static int Main(string[] a) { U.SideTone = 0xEDECEA; U.SideInk = 0xFA233B; return App.Run(a, "Music", x => { var w = new MusicWin(x); App.Win = w; return w; }, dir => ((MusicWin)App.Win).Check(dir)); }
 }
 
 // File is the path, or the address of a song from the catalog. Lib: a catalog song that was added to the library. Free: plays in full. Live: a radio station.

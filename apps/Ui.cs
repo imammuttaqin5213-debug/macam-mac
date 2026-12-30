@@ -26,6 +26,8 @@ static class U
 
     public static bool GrayPage;   // Journal: white cards on a gray page.
     public static bool BlueSide;   // System Settings marks its page in the accent color; the other apps in gray, as on macOS Tahoe.
+    public static int SideMark;   // The chosen sidebar row on Tahoe: 0 colored words on gray, 1 white on the accent color, 2 plain words, 3 as 0 but as 1 on Golden Gate.
+    public static uint SideInk;   // The color of those words, 0: the accent color.
     public static uint Own;   // An accent color of the app itself, 0: the one chosen in System Settings.
     public static int Look = 1;   // 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
     public static bool Borders;   // Accessibility > Display > Show borders.
@@ -41,16 +43,16 @@ static class U
         s("Text", light ? 0x1D1D1Fu : 0xF2F2F4u, 255); s("Text2", look == 3 && !RefDark ? 0x55555Au : light ? 0x7B7B80u : 0x9A9A9Fu, 255);
         s("Win", light ? 0xF2F2F4u : look == 2 ? 0x232425u : 0x1E1E1Eu, 255); s("SideBg", light ? SideTone : 0x242426u, Film);
         s("Card", light ? 0xFFFFFFu : look == 2 ? 0x292A2Bu : 0x2C2C2Du, 255); s("Line", light ? 0x000000u : 0xFFFFFFu, light ? (byte)22 : (byte)20);
+        s("Start", light ? look == 0 ? 0xE5E4E4u : 0xE2E4E6u : 0x1E1E1Eu, 255); s("StartBar", light ? look == 0 ? 0xEDECECu : 0xE2E4E6u : look == 0 ? 0x2B2B2Du : 0x1E1E1Eu, 255); s("SafCard", light ? look == 0 ? 0xF9F9F9u : 0xF8F9FBu : 0x2F2F31u, 255); s("Tile", light ? 0xF2F2F2u : 0x3A3A3Cu, 255); s("StartInk", light ? 0x454545u : 0xEBEBEDu, 255);   // Safari's start page.
         s("Edge", light ? 0x000000u : 0xFFFFFFu, 38); s("Ctl", light ? 0x000000u : 0xFFFFFFu, light ? (byte)18 : (byte)30);
         s("Track", light ? 0x000000u : 0xFFFFFFu, light ? (byte)36 : (byte)52); s("Press", light ? 0x000000u : 0xFFFFFFu, 30);
         s("Menu", light ? 0xF7F7F9u : 0x333335u, 255); s("Bar", light ? 0x000000u : 0xFFFFFFu, 90);
         s("Paper", light ? 0xFFFFFFu : 0x333335u, 255); s("Strip", light ? 0xF1F1F3u : look == 2 ? 0x292A2Bu : 0x2C2C2Du, 255); s("Odd", light ? 0x000000u : 0xFFFFFFu, 11); s("Land", light ? 0xFFFFFFu : 0x5A5A5Eu, 255); s("Night", 0x000000, light ? (byte)38 : (byte)90);
         if (light && !BlueSide && !GrayPage) { s("Win", 0xFFFFFF, 255); s("Card", 0xF4F4F6, 255); }   // Pages are white on macOS Tahoe, only System Settings is gray.
         if (WinTone != 0 && !light) s("Win", WinTone, 255); if (LightTone != 0 && light) s("Win", LightTone, 255);
-        bool blue = BlueSide || look == 3; r["Sel"] = blue ? r["Accent"] : light ? B(0x000000, 23) : r["Track"]; r["SelText"] = blue ? Brushes.White : r["Text"]; s("Caps", light ? 0xFFFFFFu : 0x333335u, 255);
+        bool blue = Solid(look); r["Sel"] = blue ? r["Accent"] : light ? B(0x000000, 23) : look == 1 ? B(0xFFFFFF, 30) : r["Track"]; r["SelText"] = blue ? Brushes.White : look != 1 || SideMark == 2 ? r["Text"] : B(Shade(SideInk != 0 ? SideInk : accent, light ? -.14 : .42)); r["RowText"] = blue ? Brushes.White : r["Text"]; s("Caps", light ? 0xFFFFFFu : 0x333335u, 255);
         s("Rim", light ? 0x000000u : 0xFFFFFFu, light ? (byte)26 : (byte)34);
-        foreach (var t in Tints) r["Tint" + t.Key] = look == 0 ? B(t.Value) : r["Accent"];
-        if (look == 0) r["Gloss"] = Drop;
+        foreach (var t in Tints) r["Tint" + t.Key] = look == 1 ? r["Text"] : r["Accent"];
         r["Outline"] = Brushes.Transparent; if (Borders) { byte o = light ? (byte)120 : (byte)150; foreach (var k in new[] { "Outline", "Edge", "Rim" }) s(k, light ? 0x000000u : 0xFFFFFFu, o); s("Line", light ? 0x000000u : 0xFFFFFFu, 80); }
         if (look == 2)
         {
@@ -63,14 +65,23 @@ static class U
         r["WinTop"] = Bar(pg); r["SideTop"] = Bar(0xD6DDE5); r["Sel"] = Fall(0x4580C8, 0, 0x578ED2, .05, 0x1A57AD, 1); r["Caps"] = Fall(0xFDFDFD, 0, 0xE4E4E4, .5, 0xD2D2D2, 1);
         var gl = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(0xFFFFFF, 200), 0), new GradientStop(C(0xFFFFFF, 60), .44), new GradientStop(C(0xFFFFFF, 0), .55), new GradientStop(C(0xFFFFFF, 120), 1) }, 90); gl.Freeze(); r["Gloss"] = gl; Swap(r);
     }
-    // Golden Gate gives each sidebar sign a color of its own; the other models draw them all in the accent color.
+    // Darker words on a light sidebar, lighter ones on a dark one: the color alone reads badly on gray.
+    static uint Shade(uint c, double k) { uint o = 0; for (int s = 0; s < 24; s += 8) { double v = c >> s & 255; o |= (uint)(k < 0 ? v * (1 + k) : v + (255 - v) * k) << s; } return o; }
+    static bool Solid(int look) { return BlueSide || look == 3 || SideMark == 1 || SideMark == 3 && look == 0; }
+    // The words and the sign of the chosen sidebar row take its color, whatever they are made of.
+    static readonly HashSet<ListBoxItem> marked = new HashSet<ListBoxItem>();
+    public static void Mark(ListBoxItem i, bool on)
+    {
+        var l = ItemsControl.ItemsControlFromItemContainer(i); if (BlueSide || Look == 3 || l == null || l.Style != Res["Side"]) return; foreach (var k in new[] { "Text", "Text2" }.Concat(Tints.Keys.Select(t => "Tint" + t))) i.Resources.Remove(k); if (!on) { marked.Remove(i); return; }
+        marked.RemoveWhere(x => ItemsControl.ItemsControlFromItemContainer(x) == null); marked.Add(i); var ink = i.TryFindResource("SelText") as Brush ?? (Brush)Res["SelText"]; bool white = ink == Brushes.White; i.Resources["Text"] = ink; if (white) i.Resources["Text2"] = B(0xFFFFFF, 200); if (white || Look == 1) foreach (var t in Tints) i.Resources["Tint" + t.Key] = ink;
+    }
+    public static void Remark() { foreach (var i in marked.ToArray()) Mark(i, true); }
+    // The signs in a sidebar: black on Tahoe, the accent color on the other models.
     static readonly Dictionary<string, uint> Tints = new Dictionary<string, uint> { { "Blue", 0x0A84FF }, { "Red", 0xFF453A }, { "Pink", 0xFF2D55 }, { "Orange", 0xFF9500 }, { "Yellow", 0xF5B800 }, { "Green", 0x30C552 }, { "Teal", 0x30B0C7 }, { "Indigo", 0x5E5CE6 }, { "Purple", 0xAF52DE }, { "Gray", 0x8E8E93 } };
     static readonly Dictionary<int, string> GlyphTints = new Dictionary<int, string> {
         { 0xE728, "Pink" }, { 0xE735, "Yellow" }, { 0xE718, "Orange" }, { 0xE8D6, "Pink" }, { 0xE93C, "Pink" }, { 0xE90B, "Pink" }, { 0xF0E2, "Purple" }, { 0xE77B, "Red" }, { 0xE8B9, "Teal" }, { 0xE8B2, "Indigo" }, { 0xE714, "Indigo" }, { 0xE80F, "Orange" }, { 0xE7F4, "Blue" }, { 0xEDA2, "Gray" },
         { 0xE8F1, "Orange" }, { 0xE902, "Green" }, { 0xF4A9, "Purple" }, { 0xE740, "Teal" }, { 0xE896, "Green" }, { 0xE8C8, "Gray" }, { 0xE70F, "Orange" }, { 0xED1A, "Gray" }, { 0xE786, "Red" }, { 0xE710, "Gray" }, { 0xE8D2, "Purple" }, { 0xE713, "Gray" }, { 0xE722, "Green" }, { 0xE749, "Gray" }, { 0xE8FE, "Teal" }, { 0xE16E, "Purple" }, { 0xE7F8, "Blue" }, { 0xE7F1, "Orange" }, { 0xE8EA, "Green" }, { 0xE74D, "Red" }, { 0xE823, "Blue" }, { 0xE707, "Green" } };
     public static string Tint(object sign) { string t; return sign is int && GlyphTints.TryGetValue((int)sign, out t) ? "Tint" + t : "TintBlue"; }
-    static readonly Brush Drop = Shine();   // Light from above and a glow at the bottom, as on a drop of glass.
-    static Brush Shine() { var g = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(0xFFFFFF, 165), 0), new GradientStop(C(0xFFFFFF, 40), .42), new GradientStop(C(0xFFFFFF, 0), .6), new GradientStop(C(0xFFFFFF, 95), 1) }, 90); g.Freeze(); return g; }
     // All colors at once: one by one, a window with thousands of files looks through all of them for each color.
     static void Swap(ResourceDictionary r) { var m = Res.MergedDictionaries; if (m.Count == 0) m.Add(r); else m[0] = r; }
     static Brush Fall(uint a, double x, uint b, double y, uint c, double z) { var g = new LinearGradientBrush(new GradientStopCollection { new GradientStop(C(a), x), new GradientStop(C(b), y), new GradientStop(C(c), z) }, 90); g.Freeze(); return g; }

@@ -23,7 +23,7 @@ static class Store
     {
         get
         {
-            if (dir == null) { dir = App.Testing ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MacamMacCheck" + System.Diagnostics.Process.GetCurrentProcess().Id) : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Macam Mac"); if (App.Testing && Directory.Exists(dir)) Directory.Delete(dir, true);   /* Left by an older check with the same process number. */ Directory.CreateDirectory(dir); }
+            if (dir == null) { bool test = App.Testing || Environment.GetCommandLineArgs().Any(x => x.StartsWith("--shots="));   /* Main may read files before App.Run says that this is a check. */ dir = test ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MacamMacCheck" + System.Diagnostics.Process.GetCurrentProcess().Id) : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Macam Mac"); if (test && Directory.Exists(dir)) Directory.Delete(dir, true);   /* Left by an older check with the same process number. */ Directory.CreateDirectory(dir); }
             return dir;
         }
     }

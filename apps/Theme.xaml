@@ -122,6 +122,12 @@
       <Border x:Name="B" CornerRadius="7" Background="Transparent" Padding="7,0"><ContentPresenter VerticalAlignment="Center"/></Border>
       <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Sel}"/><Setter Property="Foreground" Value="{DynamicResource SelText}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>
+  <!-- The list beside the sidebar: its chosen row keeps plain words. -->
+  <Style TargetType="ListBoxItem" x:Key="PlainItem" BasedOn="{StaticResource SideItem}">
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+      <Border x:Name="B" CornerRadius="7" Background="Transparent" Padding="7,0"><ContentPresenter VerticalAlignment="Center"/></Border>
+      <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Sel}"/><Setter Property="Foreground" Value="{DynamicResource RowText}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
   <!-- Blue while its list has the keyboard, gray otherwise. -->
   <Style TargetType="ListBoxItem" x:Key="BlueItem" BasedOn="{StaticResource SideItem}">
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
@@ -137,6 +143,8 @@
       <Border x:Name="B" Width="15" Height="15" CornerRadius="4" Background="{DynamicResource Ctl}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" VerticalAlignment="Center"><TextBlock x:Name="C" Text="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="10" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden"/></Border>
       <ContentPresenter Margin="7,0,0,0" VerticalAlignment="Center"/></StackPanel>
       <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Accent}"/><Setter TargetName="C" Property="Visibility" Value="Visible"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+
+  <Style TargetType="ListBox" x:Key="Plain" BasedOn="{StaticResource Side}"><Setter Property="ItemContainerStyle" Value="{StaticResource PlainItem}"/></Style>
 
   <!-- A long list: only the rows on screen exist. -->
   <Style TargetType="ListBox" x:Key="Long" BasedOn="{StaticResource Side}"><Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/><Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel"/>
@@ -155,8 +163,8 @@
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
       <Border x:Name="B" CornerRadius="7" Padding="6,4,12,5" Background="Transparent"><DockPanel>
         <TextBlock x:Name="C" Text="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="10" Width="18" VerticalAlignment="Center" Visibility="Hidden"/>
-        <TextBlock DockPanel.Dock="Right" Text="{TemplateBinding InputGestureText}" Opacity=".55" Margin="24,0,0,0"/><ContentPresenter ContentSource="Header"/></DockPanel></Border>
-      <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="C" Property="Visibility" Value="Visible"/></Trigger>
+        <TextBlock DockPanel.Dock="Right" Text="{TemplateBinding InputGestureText}" Opacity=".55" Margin="24,0,0,0"/><ContentPresenter x:Name="I" ContentSource="Icon" Margin="0,0,8,0" VerticalAlignment="Center"/><ContentPresenter ContentSource="Header"/></DockPanel></Border>
+      <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="C" Property="Visibility" Value="Visible"/></Trigger><Trigger Property="Icon" Value="{x:Null}"><Setter TargetName="I" Property="Visibility" Value="Collapsed"/></Trigger>
         <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="White"/></Trigger>
         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>

@@ -64,7 +64,7 @@ static class App
         }));
         // Leopard marks a chosen row in dark blue: everything on it turns white.
         Action<ListBoxItem, bool> white = (i, on) => { foreach (var k in new[] { "Text", "Text2", "Accent" }) if (on && !(k == "Accent" && i.Content is Panel && ((Panel)i.Content).Children.OfType<CheckBox>().Any())) i.Resources[k] = Brushes.White; else i.Resources.Remove(k); };
-        EventManager.RegisterClassHandler(typeof(ListBoxItem), ListBoxItem.SelectedEvent, new RoutedEventHandler((s, e) => { var i = (ListBoxItem)s; if (U.Look == 3) i.Dispatcher.BeginInvoke((Action)(() => { if (i.IsSelected && (i.Style == U.Res["SideItem"] || i.Style == U.Res["BlueItem"])) white(i, true); }), DispatcherPriority.Loaded); }));
+        EventManager.RegisterClassHandler(typeof(ListBoxItem), ListBoxItem.SelectedEvent, new RoutedEventHandler((s, e) => { var i = (ListBoxItem)s; if (U.Look == 3) i.Dispatcher.BeginInvoke((Action)(() => { if (i.IsSelected && (i.Style == U.Res["SideItem"] || i.Style == U.Res["PlainItem"] || i.Style == U.Res["BlueItem"])) white(i, true); }), DispatcherPriority.Loaded); }));
         EventManager.RegisterClassHandler(typeof(ListBoxItem), ListBoxItem.UnselectedEvent, new RoutedEventHandler((s, e) => { if (U.Look == 3) white((ListBoxItem)s, false); }));
         app.DispatcherUnhandledException += (s, e) => { Log(e.Exception); e.Handled = true; if (!Testing && Win != null) Win.Tell("Something went wrong", e.Exception.Message); };
         using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml")) U.Res = app.Resources = (ResourceDictionary)XamlReader.Load(s);
@@ -94,8 +94,42 @@ static class App
     }
 }
 
+// One of the three round window buttons. macOS 27 and 26: a drop of glass, lit from below, with a dark rim at its sides
+// and a breath of its colour under it (colours measured in pictures of macOS 27). Older models: a flat circle.
+class Drop : FrameworkElement
+{
+    public uint Color; public Geometry Sign; public bool Solid, Lit = true, Over;
+    // From above to below, then the rim. The last row is clear glass, the one after it that in Dark mode.
+    static readonly double[] At = { 0, .15, .36, .5, .8, 1 };
+    static readonly uint[][] Body = {
+        new uint[] { 0xFB6A61, 0xFE6F64, 0xFA7368, 0xFA7E76, 0xF78F87, 0xF3867D, 0xC50A0B }, new uint[] { 0xF6B324, 0xFBBA29, 0xFDC029, 0xFDC837, 0xFDD243, 0xF8CC3C, 0x9D3009 },
+        new uint[] { 0x5AC822, 0x61CF29, 0x6FD042, 0x81D559, 0x98D977, 0x8FD26C, 0x095309 }, new uint[] { 0xF1F2F3, 0xF5F6F7, 0xEFEFF3, 0xF2F2F6, 0xF6F7F8, 0xEFF0F1, 0xAAABB0 },
+        new uint[] { 0x5E5E62, 0x626266, 0x5A5A5E, 0x5F5F63, 0x6C6C70, 0x68686C, 0x2A2A2D } };
+    protected override void OnRender(DrawingContext g)
+    {
+        g.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 16, 16)); var m = new Point(8, 8);
+        if (U.Look >= 2)
+        {
+            g.DrawEllipse(U.B(Lit ? Color : U.Light ? 0xCDCDD0u : 0x5C5C61u), null, m, 6, 6);
+            g.DrawEllipse((Brush)U.Res["Gloss"], new Pen(U.B(0, U.Look == 3 ? (byte)120 : (byte)26), .8), m, 5.6, 5.6);
+        }
+        else
+        {
+            var c = Body[!Lit ? U.Light ? 3 : 4 : Color == 0xFF5F57 ? 0 : Color == 0xFEBC2E ? 1 : 2]; var body = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) }; for (int i = 0; i < At.Length; i++) body.GradientStops.Add(new GradientStop(U.C(c[i]), At[i]));
+            if (Lit) g.DrawEllipse(new RadialGradientBrush(new GradientStopCollection { new GradientStop(U.C(c[4], 90), .7), new GradientStop(U.C(c[4], 0), 1) }), null, new Point(8, 9.2), 8.6, 8.6);
+            g.DrawEllipse(body, null, m, 7, 7);
+            // The rim: faint above and below, dark at the sides, with a softer line of it inside.
+            Func<byte, byte, Brush> rim = (ends, side) => new LinearGradientBrush(new GradientStopCollection { new GradientStop(U.C(c[6], ends), 0), new GradientStop(U.C(c[6], side), .5), new GradientStop(U.C(c[6], ends), 1) }, 90);
+            g.DrawEllipse(null, new Pen(rim(26, 74), .9), m, 6.3, 6.3); g.DrawEllipse(null, new Pen(rim(Lit ? (byte)40 : (byte)90, 235), .6), m, 6.7, 6.7);
+        }
+        if (!Over) return; var ink = Solid ? U.B(0x002800, 165) : U.B(0x280A00, 165); g.PushTransform(new TranslateTransform(2, 2));
+        g.DrawGeometry(Solid ? ink : null, Solid ? null : new Pen(ink, 1.35) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, Sign); g.Pop();
+    }
+}
+
 class MacWin : Window
 {
+    static MacWin() { EventManager.RegisterClassHandler(typeof(ListBoxItem), ListBoxItem.SelectedEvent, new RoutedEventHandler((s, e) => U.Mark((ListBoxItem)s, true))); EventManager.RegisterClassHandler(typeof(ListBoxItem), ListBoxItem.UnselectedEvent, new RoutedEventHandler((s, e) => U.Mark((ListBoxItem)s, false))); }
     protected readonly DockPanel LeftSide = new DockPanel(), RightSide = new DockPanel();
     protected readonly Grid TopBar = new Grid();   // Beside the three buttons.
     protected readonly Border Frame;
@@ -134,8 +168,9 @@ class MacWin : Window
         lights.Children.Add(Light(0xFF5F57, "M3.3,3.3L8.7,8.7M8.7,3.3L3.3,8.7", "Close", Quit));
         lights.Children.Add(Light(0xFEBC2E, "M2.6,6L9.4,6", "Minimize", () => WindowState = WindowState.Minimized));
         lights.Children.Add(Light(0x28C840, "M2.9,2.9L6.1,2.9L2.9,6.1ZM9.1,9.1L5.9,9.1L9.1,5.9Z", "Zoom", Zoom));
-        Action<double> signs = o => { foreach (Button b in lights.Children) ((Grid)b.Content).Children[1].Opacity = o; };
-        lights.MouseEnter += (s, e) => signs(1); lights.MouseLeave += (s, e) => signs(0);
+        // Clear glass while another app is in front; coloured, with their signs, under the pointer.
+        Action tell = () => { foreach (Button b in lights.Children) { var d = (Drop)b.Content; d.Over = lights.IsMouseOver; d.Lit = b.IsEnabled && (IsActive || App.Testing || d.Over); d.InvalidateVisual(); } };
+        lights.MouseEnter += (s, e) => tell(); lights.MouseLeave += (s, e) => tell(); Activated += (s, e) => tell(); Deactivated += (s, e) => tell();
         var top = topRow = new DockPanel(); top.Children.Add(lights); top.Children.Add(TopBar); DockPanel.SetDock(top, System.Windows.Controls.Dock.Top); LeftSide.Children.Add(top);
 
         root.Children.Add(Frame); root.Children.Add(rim); sheet.Margin = new Thickness(Edge); root.Children.Add(sheet); Content = root;
@@ -244,7 +279,7 @@ class MacWin : Window
     public void Theme(bool l)
     {
         int look = Model(); bool bar = look == 3 && !U.RefDark; if (bar) l = true;   // Leopard was always light.
-        light = l; U.Borders = App.Testing ? Environment.GetEnvironmentVariable("MACAM_BORDERS") == "1" : Reg.Int(@"HKCU\Software\MacamMac", "showBorders", 0) != 0; U.Theme(l, U.Own != 0 ? U.Own : (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), look);
+        light = l; U.Borders = App.Testing ? Environment.GetEnvironmentVariable("MACAM_BORDERS") == "1" : Reg.Int(@"HKCU\Software\MacamMac", "showBorders", 0) != 0; U.Theme(l, U.Own != 0 ? U.Own : (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), look); U.Remark();
         double r = new[] { 16.0, 26, 10, 5 }[look]; bool island = look == 1 && !one; if (!plain) U.Dyn(left, Border.BackgroundProperty, look == 3 ? "SideTop" : "SideBg"); Frame.CornerRadius = rim.CornerRadius = new CornerRadius(r); Round(); topRow.MinHeight = bar && !black ? 58 : 0;   // Leopard: the list starts below the title bar.
         if (!one) ((Grid)Frame.Child).ColumnDefinitions[0].Width = new GridLength(sideOff ? 0 : sideW + (island ? 14 : 0));
         left.CornerRadius = island ? new CornerRadius(19) : one ? new CornerRadius(r) : new CornerRadius(r, 0, 0, r); left.Margin = new Thickness(island ? 7 : 0); left.BorderThickness = island ? new Thickness(1) : new Thickness(0, 0, one ? 0 : 1, 0); Hole();
@@ -270,14 +305,11 @@ class MacWin : Window
 
     static Button Light(uint c, string sign, string name, Action a)
     {
-        // A pixel of room round the 14px circle: at 125% and 150% scaling its edge would be cut off.
-        double d = U.Look >= 2 ? 12 : 14; var g = new Grid { Width = 16, Height = 16 }; g.Children.Add(new Ellipse { Fill = U.B(c), Width = d, Height = d });
-        g.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse(sign), Stroke = sign.Contains("Z") ? null : U.B(0x280A00, 165), Fill = sign.Contains("Z") ? U.B(0x002800, 165) : null, StrokeThickness = 1.35, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Opacity = 0, Margin = new Thickness(2) });
-        g.Children.Add(U.Dyn(new Ellipse { Width = d, Height = d, StrokeThickness = .8, Stroke = U.B(0, U.Look == 3 ? (byte)120 : (byte)26), IsHitTestVisible = false }, Shape.FillProperty, "Gloss"));
+        var g = new Drop { Color = c, Sign = Geometry.Parse(sign), Solid = sign.Contains("Z"), Width = 16, Height = 16 };
         var b = new Button { Style = (Style)U.Res["Bare"], Content = g, Margin = new Thickness(0, 0, 7, 0) }; AutomationProperties.SetName(b, name); b.Click += (s, e) => a();
-        // Golden Gate: the drop swells under the finger and springs back.
+        // The drop swells under the finger and springs back.
         var sc = new ScaleTransform(1, 1); g.RenderTransformOrigin = new Point(.5, .5); g.RenderTransform = sc; Action<double, int, IEasingFunction> to = (v, ms, ease) => { var an = new DoubleAnimation(v, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease }; sc.BeginAnimation(ScaleTransform.ScaleXProperty, an); sc.BeginAnimation(ScaleTransform.ScaleYProperty, an); };
-        b.PreviewMouseLeftButtonDown += (s, e) => { if (U.Look == 0 && Alive) to(1.22, 110, new CubicEase()); }; Action back = () => { if (sc.ScaleX != 1) to(1, 520, new ElasticEase { Oscillations = 2, Springiness = 5 }); }; b.PreviewMouseLeftButtonUp += (s, e) => back(); b.MouseLeave += (s, e) => back(); return b;
+        b.PreviewMouseLeftButtonDown += (s, e) => { if (U.Look <= 1 && Alive) to(1.22, 110, new CubicEase()); }; Action back = () => { if (sc.ScaleX != 1) to(1, 520, new ElasticEase { Oscillations = 2, Springiness = 5 }); }; b.PreviewMouseLeftButtonUp += (s, e) => back(); b.MouseLeave += (s, e) => back(); return b;
     }
     protected static Button Tool(int glyph, string name, Action a, double size = 13)
     {
@@ -299,6 +331,8 @@ class MacWin : Window
         var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center }; foreach (var x in parts) p.Children.Add(x);
         return new Glass { Height = 32, CornerRadius = new CornerRadius(16), Padding = new Thickness(2, 0, 2, 0), Child = p, VerticalAlignment = VerticalAlignment.Center };
     }
+    // A toolbar button with its name under it.
+    protected static StackPanel Named(FrameworkElement e, string name) { var t = U.T(name, 10.5, false, "Text2"); t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 3, 0, 0); e.HorizontalAlignment = HorizontalAlignment.Center; var p = new StackPanel { Margin = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Top }; p.Children.Add(e); p.Children.Add(t); return p; }
     // The magnifier of a toolbar: a click opens the field, leaving it empty closes it.
     protected static Border CapsSearch(TextBox find, double wide = 180)
     {
@@ -344,7 +378,7 @@ class MacWin : Window
     // Close: the window first goes down into the Dock like a minimize (the genie), then the app quits.
     void Quit()
     {
-        if (App.Testing || !SystemParameters.ClientAreaAnimation || WindowState == WindowState.Minimized) { Close(); return; }
+        if (App.Testing || Owner != null || !SystemParameters.ClientAreaAnimation || WindowState == WindowState.Minimized) { Close(); return; }
         WindowState = WindowState.Minimized; var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(950) };
         t.Tick += (s, e) => { t.Stop(); Close(); }; t.Start();
     }

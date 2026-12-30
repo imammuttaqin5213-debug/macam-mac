@@ -18,7 +18,11 @@ $popupStyles = @{
         @('WindowsInternal.ComposableShell.Experiences.TextInput.Common.InputSwitcher > ContentControl > ContentPresenter > Grid', (Glass Mid)))
     'windows-11-notification-center-styler' = $menu + $tip + $slide + @(
         @('Grid#NotificationCenterGrid', (Glass Big)), @('Grid#CalendarCenterGrid', (Glass Big)), @('Grid#ControlCenterRegion', (Glass Big)), @('Grid#MediaTransportControlsRegion', (Glass Big)),
-        @('Border#JumpListRestyledAcrylic', (Glass Mid)), @('Border#ToastBackgroundBorder, Border#ToastBackgroundBorder2', (Glass Mid)),
+        @('Border#JumpListRestyledAcrylic', (Glass Mid)),
+        # The words and signs of the Dock's right-click menu: their theme is not that of the box behind them.
+        @('JumpViewUI.TaskbarJumpListFrame', 'RequestedTheme=$MacTheme'), @('JumpViewUI.JumpListControl#JumpList', 'RequestedTheme=$MacTheme'), @('Grid#JumpListGrid', 'RequestedTheme=$MacTheme'),
+        @('TextBlock#DisplayNameTextBlock', 'Foreground=$MacInk'), @('TextBlock#HeadingTextBlock', 'Foreground=$MacInk'), @('JumpViewUI.SystemItemControl > Grid > Grid > TextBlock', 'Foreground=$MacInk'), @('Button#PinButton', 'Foreground=$MacInk'),
+        @('Border#ToastBackgroundBorder, Border#ToastBackgroundBorder2', (Glass Mid)),
         @('Grid#MediaTransportControlsRoot', $clear), @('ActionCenter.FlexibleToastView#FlexibleNormalToastView', $clear, 'Shadow:=', 'RequestedTheme=$MacTheme'),
         @('Grid#L1Grid > Border', $clear), @('ContentPresenter#PageContent', $clear), @('ContentPresenter#PageContent > Grid > Border', $clear),
         @('QuickActions.ControlCenter.AccessibleWindow#PageWindow > ContentPresenter > Grid#FullScreenPageRoot', $clear),

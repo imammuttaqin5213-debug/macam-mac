@@ -31,6 +31,7 @@ static class Start
     [STAThread]
     static int Main(string[] a)
     {
+        U.SideMark = 2;
         U.SideTone = 0xEDEDED;
         // --pick=<file>: another app wants files, as its Open dialog; the paths go there, one a line.
         Func<string, string> opt = k => a.Where(x => x.StartsWith("--" + k + "=")).Select(x => x.Substring(k.Length + 3)).FirstOrDefault();

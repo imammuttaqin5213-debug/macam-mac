@@ -170,7 +170,7 @@ static class Act
     static bool Alive(string app) { return !App.Testing && Window(app) != IntPtr.Zero; }
     static void Tell(string app, int what) { var h = App.Testing ? IntPtr.Zero : Window(app); if (h == IntPtr.Zero) return; IntPtr r; var c = new App.Copy { id = (IntPtr)what }; SendMessageTimeoutW(h, 0x4A, IntPtr.Zero, ref c, 2, 4000, out r); }
     // An app that is open first writes down what it has, and reads everything again afterwards.
-    static void Into(string app, string file, string[] row, Alerts.One alert)
+    public static void Into(string app, string file, string[] row, Alerts.One alert)
     {
         Tell(app, 0x4D42); var all = Store.Read(file); int end = all.FindIndex(x => x[0] == "end"); if (end < 0) all.Add(row); else all.Insert(end, row); Store.Write(file, all); bool open = Alive(app); Tell(app, 0x4D43); if (!open && alert != null) Alerts.Add(app, alert);
     }

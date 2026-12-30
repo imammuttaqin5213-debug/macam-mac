@@ -12,7 +12,7 @@ using System.Windows.Input;
 static class Start
 {
     [STAThread]
-    static int Main(string[] a) { return App.Run(a, "System Information", x => { var w = new InfoWin(); App.Win = w; return w; }, dir => ((InfoWin)App.Win).Check(dir)); }
+    static int Main(string[] a) { U.SideMark = 1; return App.Run(a, "System Information", x => { var w = new InfoWin(); App.Win = w; return w; }, dir => ((InfoWin)App.Win).Check(dir)); }
 }
 
 class InfoWin : MacWin

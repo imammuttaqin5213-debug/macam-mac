@@ -109,7 +109,7 @@ class RemWin : MacWin
     ListBoxItem SideLine(FrameworkElement pic, string name, string n, string tag)
     {
         bool on = view == tag && find.Text == ""; var d = new DockPanel { Margin = new Thickness(0, 0, 6, 0) }; var c = new TextBlock { Text = n, Opacity = .6, VerticalAlignment = VerticalAlignment.Center }; DockPanel.SetDock(c, Side.Right); d.Children.Add(c); pic.Margin = new Thickness(0, 0, 9, 0); d.Children.Add(pic); d.Children.Add(new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
-        var i = new ListBoxItem { Content = d, Tag = tag, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Stretch }; AutomationProperties.SetName(i, name); if (on) { i.Resources["Sel"] = U.Res["Accent"]; i.Foreground = Brushes.White; foreach (var t in d.Children.OfType<TextBlock>()) t.Foreground = Brushes.White; } side.Items.Add(i); if (on) side.SelectedItem = i; return i;
+        var i = new ListBoxItem { Content = d, Tag = tag, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Stretch }; AutomationProperties.SetName(i, name); if (on && U.Look != 1) { i.Resources["Sel"] = U.Res["Accent"]; i.Foreground = Brushes.White; foreach (var t in d.Children.OfType<TextBlock>()) t.Foreground = Brushes.White; } side.Items.Add(i); if (on) side.SelectedItem = i; return i;
     }
     ContextMenu ListMenu(RList l) { return K.Menu(K.Item(l.Pin ? "Unpin List" : "Pin List", () => { l.Pin = !l.Pin; Changed(); }), K.Item("Show List Info\u2026", () => EditList(l)), K.Item("Duplicate List", () => Copy_(l)), new Separator(), K.Item("Delete List\u2026", () => DropList(l), null, false, lists.Count > 1)); }
     void Copy_(RList l)

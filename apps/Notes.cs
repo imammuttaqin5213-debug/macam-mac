@@ -21,7 +21,7 @@ using Side = System.Windows.Controls.Dock;
 static class Start
 {
     [STAThread]
-    static int Main(string[] a) { return App.Run(a, "Notes", x => { var w = new NotesWin(); App.Win = w; return w; }, dir => ((NotesWin)App.Win).Check(dir)); }
+    static int Main(string[] a) { U.SideInk = 0xDB9A00; return App.Run(a, "Notes", x => { var w = new NotesWin(); App.Win = w; return w; }, dir => ((NotesWin)App.Win).Check(dir)); }
 }
 
 class Note
@@ -43,7 +43,7 @@ partial class NotesWin : MacWin
 {
     const string All = "*", Trash = "-", Main = "Notes";
     readonly List<Note> notes = new List<Note>(); readonly List<string> folders = new List<string>(); readonly List<SmartBox> smarts = new List<SmartBox>();
-    readonly ListBox side = new ListBox { Style = (Style)U.Res["Side"] }, list = new ListBox { Style = (Style)U.Res["Side"] };
+    readonly ListBox side = new ListBox { Style = (Style)U.Res["Side"] }, list = new ListBox { Style = (Style)U.Res["Plain"] };
     readonly TextBox find = new TextBox(); readonly RichTextBox ed = new RichTextBox(); readonly TextBlock date = U.T("", 11, false, "Text2"), head = U.T("", 15, true), count = U.T("", 11, false, "Text2");
     readonly DispatcherTimer save; readonly DockPanel page = new DockPanel(); readonly ScrollViewer cards = new ScrollViewer { Style = (Style)U.Res["Over"] }; readonly WrapPanel wrap = new WrapPanel { Margin = new Thickness(18, 14, 8, 18) }; string folder = All; int kind; Note cur; bool quiet, dirty; int sort;
 
@@ -142,7 +142,7 @@ partial class NotesWin : MacWin
     static FrameworkElement Line(int glyph, string name, string n = null)
     {
         var d = new DockPanel(); if (n != null) { var c = new TextBlock { Text = n, FontSize = 12, Opacity = .6, VerticalAlignment = VerticalAlignment.Center }; DockPanel.SetDock(c, Side.Right); d.Children.Add(c); }
-        var i = new TextBlock { Text = ((char)glyph).ToString(), FontFamily = U.Icons, FontSize = 14, Foreground = U.B(0xFFB800), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }; d.Children.Add(i); d.Children.Add(new TextBlock { Text = name, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }); U.Dyn(d, TextElement.ForegroundProperty, n == null ? "Text2" : "Text"); if (n != null) d.ClearValue(TextElement.ForegroundProperty); return d;
+        var i = new TextBlock { Text = ((char)glyph).ToString(), FontFamily = U.Icons, FontSize = 14, Foreground = U.B(0xFFB800), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }; if (U.Look == 1) i.ClearValue(TextBlock.ForegroundProperty); d.Children.Add(i); d.Children.Add(new TextBlock { Text = name, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }); U.Dyn(d, TextElement.ForegroundProperty, n == null ? "Text2" : "Text"); if (n != null) d.ClearValue(TextElement.ForegroundProperty); return d;
     }
     IEnumerable<Note> In(string f) { if (f[0] == '~') { var x = smarts.FirstOrDefault(z => z.Name == f.Substring(1)); return x == null ? Enumerable.Empty<Note>() : notes.Where(n => n.Gone == null && Kinds[x.Kind].Is(n) && (x.Tag == "" || n.Tags.Contains(x.Tag, StringComparer.OrdinalIgnoreCase))); } return f[0] == '#' ? notes.Where(n => n.Gone == null && n.Tags.Contains(f, StringComparer.OrdinalIgnoreCase)) : notes.Where(n => f == Trash ? n.Gone != null : n.Gone == null && (f == All || n.Folder == f)); }
     void Sides()
@@ -159,7 +159,7 @@ partial class NotesWin : MacWin
     void Rows(bool first)
     {
         var q = find.Text.Trim(); var some = In(folder).Where(n => Kinds[kind].Is(n)).Where(n => q == "" || n.Text.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList(); some = (sort == 1 ? some.OrderByDescending(n => n.Pin).ThenBy(n => n.Title, StringComparer.CurrentCultureIgnoreCase) : some.OrderByDescending(n => n.Pin).ThenByDescending(n => n.Mod)).ToList();
-        head.Text = kind > 0 ? Kinds[kind].Name : folder == All ? "All Notes" : folder == Trash ? "Recently Deleted" : folder.TrimStart('~'); count.Text = some.Count + (some.Count == 1 ? " note" : " notes"); quiet = true; list.Items.Clear(); string group = null;
+        if (U.Look < 2) list.Resources["Sel"] = U.B(U.Light ? 0xFCDD83u : 0x7D6316u); head.Text = kind > 0 ? Kinds[kind].Name : folder == All ? "All Notes" : folder == Trash ? "Recently Deleted" : folder.TrimStart('~'); count.Text = some.Count + (some.Count == 1 ? " note" : " notes"); quiet = true; list.Items.Clear(); string group = null;
         foreach (var n in some)
         {
             int days = (DateTime.Today - n.Mod.Date).Days; var h = n.Pin && folder != Trash ? "Pinned" : days <= 0 ? "Today" : days == 1 ? "Yesterday" : days < 7 ? "Previous 7 Days" : days < 30 ? "Previous 30 Days" : n.Mod.ToString(n.Mod.Year == DateTime.Today.Year ? "MMMM" : "yyyy", K.En); if (h != group && (sort == 0 || h == "Pinned")) { list.Items.Add(new ListBoxItem { Content = U.T(h, 16, true), IsEnabled = false, Height = 36, VerticalContentAlignment = VerticalAlignment.Bottom }); } group = h;

@@ -130,8 +130,8 @@ class CalcWin : MacWin
 
     void Build()
     {
-        body.Children.Clear(); double w = mode == 1 ? 640 : mode == 2 ? 392 : 272, h = mode == 2 ? 556 : mode == 3 ? 566 : mode == 1 ? 392 : 424; if (Rpn) h += mode == 1 ? 76 : 82; Fix(w + 2 * Edge, h + 2 * Edge);
-        TopBar.Children.Clear(); Button hist = null, md = null; hist = Tool(0xE81C, "History", () => K.Drop(hist, Tape()), 14); md = Tool(0xE8EF, "Change mode", () => K.Drop(md, Modes()), 14); var tb = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 9, 10, 0) }; tb.Children.Add(hist); var mb = U.Dyn(new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Child = md, Margin = new Thickness(4, 0, 0, 0) }, Border.BackgroundProperty, "KeyBox"); tb.Children.Add(mb); TopBar.Children.Add(tb);
+        body.Children.Clear(); double w = mode == 1 ? 640 : mode == 2 ? 392 : 272, h = mode == 2 ? 556 : mode == 3 ? 594 : mode == 1 ? 392 : 452; if (Rpn) h += mode == 1 ? 76 : 82; Fix(w + 2 * Edge, h + 2 * Edge);
+        TopBar.Children.Clear(); Button hist = null, md = null; hist = Tool(SideSign, "History", () => K.Drop(hist, Tape())); md = Tool(0xE8EF, "Change mode", () => K.Drop(md, Modes()), 14); var tb = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 9, 10, 0) }; tb.Children.Add(hist); var mb = U.Dyn(new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Child = md, Margin = new Thickness(4, 0, 0, 0) }, Border.BackgroundProperty, "KeyBox"); tb.Children.Add(mb); TopBar.Children.Add(tb);
         big = U.T("0", 40); big.HorizontalAlignment = HorizontalAlignment.Right; big.TextTrimming = TextTrimming.None; small = U.T("", 15, false, "Text2"); small.HorizontalAlignment = HorizontalAlignment.Right; small.TextTrimming = TextTrimming.None; conv = bin = null; rows = null;
         if (Rpn) Stack();
         else
@@ -149,7 +149,8 @@ class CalcWin : MacWin
             var sci = (second ? "( ) mc m+ m− mr|2nd x² x³ xʸ yˣ 2ˣ|1/x √x ∛x ʸ√x logᵧ log₂|x! sin⁻¹ cos⁻¹ tan⁻¹ e EE|Rand sinh⁻¹ cosh⁻¹ tanh⁻¹ π Rad" : "( ) mc m+ m− mr|2nd x² x³ xʸ eˣ 10ˣ|1/x √x ∛x ʸ√x ln log₁₀|x! sin cos tan e EE|Rand sinh cosh tanh π Rad").Split('|');
             keys = basic.SelectMany((b, i) => (mode == 1 ? sci[i].Split(' ') : new string[0]).Concat(b.Split(' '))).ToArray();
         }
-        var g = new System.Windows.Controls.Primitives.UniformGrid { Columns = cols, Margin = new Thickness(13, 0, 13, 14) }; foreach (var k in keys) g.Children.Add(KeyOf(k)); body.Children.Add(g); Draw();
+        // Square cells make the keys round.
+        var g = new System.Windows.Controls.Primitives.UniformGrid { Columns = cols, Margin = new Thickness(13, 0, 13, 14) }; if (cols == 4 && mode != 2) { g.Height = (w - 26) / 4 * (keys.Length / 4); g.VerticalAlignment = VerticalAlignment.Bottom; } foreach (var k in keys) g.Children.Add(KeyOf(k)); body.Children.Add(g); Draw();
     }
     FrameworkElement KeyOf(string k)
     {
@@ -157,7 +158,7 @@ class CalcWin : MacWin
         if (mode == 2 && dig) off = bits < 16 && k.Any(c => c >= 'A' && c <= 'F') || bits == 8 && k.Any(c => c == '8' || c == '9');
         string face = k == "." ? K.Loc.NumberFormat.NumberDecimalSeparator : k == "±" ? "+/−" : k == "Rad" ? deg ? "Rad" : "Deg" : k;
         FrameworkElement t = k == "⌫" ? U.Icon(0xE750, 17, "Text") : U.T(face, op1 && k != "enter" ? 23 : face.Length > 3 ? 11.5 : dig && face.Length == 1 ? 20 : top ? 17 : 14, op1); t.HorizontalAlignment = HorizontalAlignment.Center; if (op1) ((TextBlock)t).Foreground = Brushes.White;
-        var b = new Border { CornerRadius = new CornerRadius(24), Child = t, Margin = new Thickness(3), MinHeight = 30, MaxHeight = 150, BorderBrush = U.B(0xFFFFFF, 28), BorderThickness = new Thickness(1) }; if (op1) b.Background = U.B(0xFF8B00); else U.Dyn(b, Border.BackgroundProperty, top ? "KeyTop" : k == "2nd" && second ? "KeyOn" : dig ? "KeyDig" : "KeyFn");
+        var b = new Border { CornerRadius = new CornerRadius(mode == 0 || mode == 3 ? 27.7 : 24), Child = t, Margin = new Thickness(3), MinHeight = 30, MaxHeight = 150, BorderBrush = U.B(0xFFFFFF, 28), BorderThickness = new Thickness(1) }; if (op1) b.Background = U.B(0xFF8B00); else U.Dyn(b, Border.BackgroundProperty, top ? "KeyTop" : k == "2nd" && second ? "KeyOn" : dig ? "KeyDig" : "KeyFn");
         Button x = null; x = K.Bare(b, k == "⌫" ? "Delete" : k == "BIN" ? "Show or hide the bits" : face, () => Press(k)); x.IsEnabled = !off; if (off) x.Opacity = .4; x.HorizontalContentAlignment = HorizontalAlignment.Stretch; x.VerticalContentAlignment = VerticalAlignment.Stretch; x.Focusable = false; return x;
     }
     // ---- RPN: numbers wait on a stack, an operation takes the last ones ----
@@ -183,7 +184,8 @@ class CalcWin : MacWin
         }
         Draw();
     }
-    ContextMenu Modes() { var n = new[] { "Basic", "Scientific", "Programmer", "Convert" }; return K.Menu(n.Select((t, i) => (object)K.Item(t, () => Mode(i), "Ctrl+" + (i + 1), i == mode)).Concat(new object[] { new Separator(), K.Item("RPN Mode", () => { rpn = !rpn; if (!App.Testing) Reg.Set(@"HKCU\Software\MacamMac", "calcRpn", rpn ? 1 : 0); Build(); }, "Ctrl+R", rpn, mode < 2), K.Item("Show Thousands Separators", () => { Sum.Commas = !Sum.Commas; if (!App.Testing) Reg.Set(@"HKCU\Software\MacamMac", "calcCommas", Sum.Commas ? 1 : 0); Draw(); }, null, Sum.Commas) }).ToArray()); }
+    static MenuItem Pic(MenuItem m, int glyph) { var t = U.Icon(glyph, 13); t.Width = 16; ((TextBlock)t).ClearValue(TextBlock.ForegroundProperty); m.Icon = t; return m; }
+    ContextMenu Modes() { var n = new[] { "Basic", "Scientific", "Programmer", "Convert" }; return K.Menu(n.Select((t, i) => (object)Pic(K.Item(t, () => Mode(i), "Ctrl+" + (i + 1), i == mode), new[] { 0xE8EF, 0xE945, 0xE943, 0xE8AB }[i])).Concat(new object[] { new Separator(), K.Item("RPN Mode", () => { rpn = !rpn; if (!App.Testing) Reg.Set(@"HKCU\Software\MacamMac", "calcRpn", rpn ? 1 : 0); Build(); }, "Ctrl+R", rpn, mode < 2), K.Item("Show Thousands Separators", () => { Sum.Commas = !Sum.Commas; if (!App.Testing) Reg.Set(@"HKCU\Software\MacamMac", "calcCommas", Sum.Commas ? 1 : 0); Draw(); }, null, Sum.Commas) }).ToArray()); }
     ContextMenu Tape()
     {
         var m = new ContextMenu(); if (tape.Count == 0) m.Items.Add(K.Item("No History", () => { }, null, false, false));
@@ -242,7 +244,7 @@ class CalcWin : MacWin
         double v; bool ok = Try(ex, out v); double r = Conversion(unitKind, from, to, v); r = double.Parse(r.ToString("G10", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture); var names = Units[unitKind].Select(x => x.Split('=')[0]).ToArray();
         if (conv.Children.Count == 0)
         {
-            Func<Func<int>, Action<int>, FrameworkElement> unit = (get, set) => { var c = U.Pop(names, get(), i => { set(i); Conv(); }); c.HorizontalAlignment = HorizontalAlignment.Right; return c; }; conv.Children.Add(unit(() => from, i => from = i)); var mid = new Grid { Height = 32 }; mid.Children.Add(U.Dyn(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center }, Border.BackgroundProperty, "Track")); var kd = U.Pop(Kinds, unitKind, i => { unitKind = i; from = 0; to = 1; conv.Children.Clear(); Dispatcher.BeginInvoke((Action)Conv); }); System.Windows.Automation.AutomationProperties.SetName(kd, "Units"); var kb = new Border { Background = U.B(0x24292C), Child = kd, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 0, 6, 0) }; mid.Children.Add(kb); var sw = Tool(0xE8CB, "Swap the units", () => { int q = from; from = to; to = q; conv.Children.Clear(); Conv(); }, 12); mid.Children.Add(new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Background = U.B(0x313437), HorizontalAlignment = HorizontalAlignment.Right, Child = sw }); conv.Children.Add(mid);
+            Func<Func<int>, Action<int>, FrameworkElement> unit = (get, set) => { var c = U.Pop(names, get(), i => { set(i); Conv(); }); c.HorizontalAlignment = HorizontalAlignment.Right; return c; }; conv.Children.Add(unit(() => from, i => from = i)); var mid = new Grid { Height = 32 }; mid.Children.Add(U.Dyn(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center }, Border.BackgroundProperty, "Track")); var kd = U.Pop(Kinds, unitKind, i => { unitKind = i; from = 0; to = 1; conv.Children.Clear(); Dispatcher.BeginInvoke((Action)Conv); }); System.Windows.Automation.AutomationProperties.SetName(kd, "Units"); var kb = new Border { Background = (Brush)U.Res["Win"], Child = kd, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 0, 6, 0) }; mid.Children.Add(kb); var sw = Tool(0xE8CB, "Swap the units", () => { int q = from; from = to; to = q; conv.Children.Clear(); Conv(); }, 12); mid.Children.Add(new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Background = (Brush)U.Res["KeyBox"], HorizontalAlignment = HorizontalAlignment.Right, Child = sw }); conv.Children.Add(mid);
             var t = U.T("", 40); t.TextTrimming = TextTrimming.None; conv.Children.Add(new Viewbox { Child = t, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right, Height = 50 }); conv.Children.Add(unit(() => to, i => to = i));
         }
         ((TextBlock)((Viewbox)conv.Children[2]).Child).Text = ok ? Sum.Show(r) : " ";
