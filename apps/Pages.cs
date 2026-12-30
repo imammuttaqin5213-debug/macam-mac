@@ -64,7 +64,7 @@ static partial class Pages
         P("trackpad", "Trackpad", 0xEFA5, U.Gray, 5, Trackpad, "touchpad gestures tap natural scrolling");
         P("printers", "Printers & Scanners", 0xE749, U.Gray, 5, Printers, "print");
 
-        P("effects", "Transparency & Effects", 0xE794, U.Blue, 0, Effects, "glass liquid blur springy animation transparency widgets spotlight clear", "appearance");
+        P("effects", "Transparency & Effects", 0xE794, U.Blue, 0, Effects, "glass liquid blur springy animation transparency transparent see-through apps solid widgets spotlight clear", "appearance");
         P("about", "About", 0xE7F8, U.Gray, 0, About, "chip memory serial name version windows", "general");
         P("update", "Software Update", 0xE895, U.Gray, 0, Update, "windows update", "general");
         P("storage", "Storage", 0xEDA2, U.Gray, 0, Storage, "disk space trash", "general");

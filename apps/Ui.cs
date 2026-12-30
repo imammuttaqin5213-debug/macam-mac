@@ -32,7 +32,7 @@ static class U
     public static int Look = 1;   // 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
     public static bool Borders;   // Accessibility > Display > Show borders.
     public static bool Light, RefDark;   // RefDark: an app whose reference picture is dark.
-    public const byte Film = 185;   // The sidebar: enough of its color to read on, the rest is what is behind the window.
+    public static byte Film = 185;   // The sidebar: enough of its color to read on, the rest is what is behind the window; 255 when see-through apps are off.
     public static uint SideTone = 0xFAFAFA, WinTone, LightTone;   // WinTone: the window color of an app that is always dark.
     // look: 0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard.
     public static void Theme(bool light, uint accent, int look)

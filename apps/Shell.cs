@@ -273,13 +273,15 @@ class MacWin : Window
     void Round() { var g = (Grid)Frame.Child; double r = Frame.CornerRadius.TopLeft; g.Clip = new RectangleGeometry(new Rect(0, 0, g.ActualWidth, g.ActualHeight), r, r); Hole(); Inset(); }
     // Light or dark as chosen in Control Center or in System Settings > Appearance; or, when that is on there, as in the pictures of the real apps.
     public static bool Want() { var t = App.Testing ? Environment.GetEnvironmentVariable("MACAM_LIGHT") : null; if (t != null) return t == "1"; return Reg.Int(@"HKCU\Software\MacamMac", "refLook", 0) != 0 ? !U.RefDark : Reg.Int(Pers, "AppsUseLightTheme", 0) != 0; }
-    void Pref(object s, UserPreferenceChangedEventArgs e) { Dispatcher.BeginInvoke((Action)(() => { var l = Want(); if (l != light || e.Category == UserPreferenceCategory.Desktop) Theme(l); })); }
+    void Pref(object s, UserPreferenceChangedEventArgs e) { Dispatcher.BeginInvoke((Action)(() => { var l = Want(); if (l != light || e.Category == UserPreferenceCategory.Desktop || Glassy() != (U.Film < 255)) Theme(l); })); }
     // The macOS model; the self-check draws any of them.
+    // System Settings > Transparency & Effects > See-through apps.
+    static bool Glassy() { return App.Testing ? Environment.GetEnvironmentVariable("MACAM_SOLID") != "1" : Reg.Int(@"HKCU\Software\MacamMac", "appGlass", 1) != 0; }
     static int Model() { int m; return App.Testing && int.TryParse(Environment.GetEnvironmentVariable("MACAM_LOOK"), out m) ? m : Math.Max(0, Math.Min(3, Reg.Int(@"HKCU\Software\MacamMac", "macStyle", 1))); }
     public void Theme(bool l)
     {
         int look = Model(); bool bar = look == 3 && !U.RefDark; if (bar) l = true;   // Leopard was always light.
-        light = l; U.Borders = App.Testing ? Environment.GetEnvironmentVariable("MACAM_BORDERS") == "1" : Reg.Int(@"HKCU\Software\MacamMac", "showBorders", 0) != 0; U.Theme(l, U.Own != 0 ? U.Own : (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), look); U.Remark();
+        light = l; U.Borders = App.Testing ? Environment.GetEnvironmentVariable("MACAM_BORDERS") == "1" : Reg.Int(@"HKCU\Software\MacamMac", "showBorders", 0) != 0; U.Film = Glassy() ? (byte)185 : (byte)255; U.Theme(l, U.Own != 0 ? U.Own : (uint)Reg.Int(@"HKCU\Software\MacamMac", "accentColor", 0x007AFF), look); U.Remark();
         double r = new[] { 16.0, 26, 10, 5 }[look]; bool island = look == 1 && !one; if (!plain) U.Dyn(left, Border.BackgroundProperty, look == 3 ? "SideTop" : "SideBg"); Frame.CornerRadius = rim.CornerRadius = new CornerRadius(r); Round(); topRow.MinHeight = bar && !black ? 58 : 0;   // Leopard: the list starts below the title bar.
         if (!one) ((Grid)Frame.Child).ColumnDefinitions[0].Width = new GridLength(sideOff ? 0 : sideW + (island ? 14 : 0));
         left.CornerRadius = island ? new CornerRadius(19) : one ? new CornerRadius(r) : new CornerRadius(r, 0, 0, r); left.Margin = new Thickness(island ? 7 : 0); left.BorderThickness = island ? new Thickness(1) : new Thickness(0, 0, one ? 0 : 1, 0); Hole();
@@ -464,7 +466,11 @@ class MacWin : Window
         var b = U.Btn(ok, () => { Dismiss(); if (yes != null) yes(); }, true); b.IsDefault = true; b.Margin = new Thickness(4, 0, 4, 0); g.Children.Add(b); p.Children.Add(g);
         var card = U.Dyn(new Border { Width = wide, CornerRadius = new CornerRadius(18), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = p, BorderThickness = new Thickness(1) }, Border.BackgroundProperty, "Menu");
         U.Dyn(card, Border.BorderBrushProperty, "Edge"); sheet.Children.Clear(); sheet.Children.Add(new Border { Background = U.B(0, 90), CornerRadius = Frame.CornerRadius }); sheet.Children.Add(card); sheet.Visibility = Visibility.Visible; Appear(card, .9, 180); if (Alive) sheet.Children[0].BeginAnimation(OpacityProperty, Run(0, 1, 140));
-        KeyboardNavigation.SetTabNavigation(sheet, KeyboardNavigationMode.Cycle); Dispatcher.BeginInvoke((Action)(() => (extra ?? b).Focus()), DispatcherPriority.Input);
+        KeyboardNavigation.SetTabNavigation(sheet, KeyboardNavigationMode.Cycle); Dispatcher.BeginInvoke((Action)(() =>
+        {
+            // Blue already says which button Enter presses. A focus ring drawn while the panel still grows would stay in the wrong place.
+            var ring = b.FocusVisualStyle; b.FocusVisualStyle = null; (extra ?? b).Focus(); b.FocusVisualStyle = ring;
+        }), DispatcherPriority.Input);
     }
     public void Dismiss() { onCancel = null; sheet.Visibility = Visibility.Collapsed; sheet.Children.Clear(); }
     public void Tell(string head, string text) { Ask(head, text, "OK", null, null, null); }

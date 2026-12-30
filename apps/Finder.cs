@@ -726,8 +726,9 @@ partial class FinderWin : MacWin
     void ForGood()
     {
         var l = Sel().Where(x => x.App == null && !x.Drive).ToList(); if (l.Count == 0) return; var what = l.Count == 1 ? "“" + l[0].Name + "”" : l.Count + " items";
-        Ask("Are you sure you want to delete " + what + "?", "It will be deleted immediately. You can't undo this action.", "Delete", () => Erase(l));
+        Sure(what, () => Erase(l));
     }
+    void Sure(string what, Action yes) { Ask("Are you sure you want to delete " + what + "?", "It will be deleted immediately. You can't undo this action.", "Delete", yes); }
     void Erase(List<It> l)
     {
         var p = l.Select(x => x.Path).ToList();   // In the Trash each "$R" item has an "$I" file with where it came from.
@@ -852,7 +853,7 @@ partial class FinderWin : MacWin
             // Deleting: to the Trash, back again, and for good.
             var gone = "FinderCheck gone " + Process.GetCurrentProcess().Id; File.WriteAllText(t + "\\" + gone + ".txt", "x"); Directory.CreateDirectory(t + "\\" + gone + "\\in"); File.WriteAllText(t + "\\" + gone + "\\in\\f.txt", "x"); Load(); wait();
             Pick(gone + ".txt", gone); Must(files.SelectedItems.Count == 2, "picked"); ToTrash(); wait(); Must(!File.Exists(t + "\\" + gone + ".txt") && !Directory.Exists(t + "\\" + gone), "to the Trash");
-            Go("trash"); wait(); Must(files.Items.OfType<ListBoxItem>().Count(x => ((It)x.Tag).Name.StartsWith(gone)) == 2, "in the Trash");
+            Go("trash"); wait(); Must(files.Items.OfType<ListBoxItem>().Count(x => ((It)x.Tag).Name.StartsWith(gone)) == 2, "in the Trash"); files.SelectAll(); { var cm = FileMenu(); cm.PlacementTarget = this; cm.IsOpen = true; App.Pump(); App.Pump(); var bm = new RenderTargetBitmap((int)(cm.ActualWidth * 2) + 80, (int)(cm.ActualHeight * 2) + 80, 192, 192, PixelFormats.Pbgra32); bm.Render(cm); var en = new PngBitmapEncoder(); en.Frames.Add(BitmapFrame.Create(bm)); using (var o = File.Create(IOPath.Combine(dir, "finder-trash-menu.png"))) en.Save(o); cm.IsOpen = false; } ForGood(); App.Shot(IOPath.Combine(dir, "finder-trash-two.png")); Dismiss(); files.UnselectAll();
             files.UnselectAll(); foreach (ListBoxItem x in files.Items) if (((It)x.Tag).Name.StartsWith(gone) && ((It)x.Tag).Dir) x.IsSelected = true; PutBack(); wait(); Must(File.Exists(t + "\\" + gone + "\\in\\f.txt"), "put back");
             Load(); wait(); files.UnselectAll(); foreach (ListBoxItem x in files.Items) if (((It)x.Tag).Name.StartsWith(gone)) x.IsSelected = true; Must(files.SelectedItems.Count == 1, "one left"); Erase(Sel().ToList()); wait(); Load(); wait(); Must(!files.Items.OfType<ListBoxItem>().Any(x => ((It)x.Tag).Name.StartsWith(gone)), "erased from the Trash");
             Go(t); wait(); Pick(gone); Erase(Sel().ToList()); wait(); Must(!Directory.Exists(t + "\\" + gone), "deleted for good");
@@ -860,6 +861,7 @@ partial class FinderWin : MacWin
             Must(U_Target("missing.lnk") == "", "missing shortcut"); Must(Cat("Visual Studio Code") == "Developer Tools" && Cat("Roblox Player") == "Games" && Cat("Something") == "Other", "categories");
         }
         finally { Go(Home); wait(); Directory.Delete(t, true); }
+        Go("trash"); wait(); foreach (var w in new[] { "a.txt", "Laporan_keuangan_bulan_Desember_2026_revisi_terakhir_yang_benar_sekali.docx" }) { Sure("“" + w + "”", null); App.Shot(IOPath.Combine(dir, "finder-ask-" + w.Length + ".png")); Dismiss(); } Empty(); App.Shot(IOPath.Combine(dir, "finder-ask-empty.png")); Dismiss();
         foreach (var p in new[] { "pc", "apps", "recents", "trash", F(Environment.SpecialFolder.MyDocuments), Home }) { Go(p); App.Shot(IOPath.Combine(dir, "finder-" + (p.Contains("\\") ? IOPath.GetFileName(p) : p) + ".png")); }
         Modes(dir); MoreCheck(dir);
     }
