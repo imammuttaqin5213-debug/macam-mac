@@ -20,13 +20,15 @@ static class Track
     // Null when it is none, or belongs to the page itself.
     public static string Of(string url, string site)
     {
-        Uri u; if (site == "" || !Uri.TryCreate(url, UriKind.Absolute, out u)) return null; var h = u.Host; var k = Known.FirstOrDefault(x => h == x || h.EndsWith("." + x)); if (k == null || Base(site) == Base(k)) return null; foreach (var p in Paths) { var q = p.Split('|'); if (k == q[0] && !u.AbsolutePath.StartsWith(q[1])) return null; } return k;
+        Uri u; if (site == "" || !Uri.TryCreate(url, UriKind.Absolute, out u)) return null; var h = u.Host; string k; if (!kinds.TryGetValue(h, out k)) kinds[h] = k = Known.FirstOrDefault(x => h == x || h.EndsWith("." + x)); if (k == null || Base(site) == Base(k)) return null; foreach (var p in Paths) { var q = p.Split('|'); if (k == q[0] && !u.AbsolutePath.StartsWith(q[1])) return null; } return k;
     }
+    static readonly Dictionary<string, string> kinds = new Dictionary<string, string>();   // Host, and the entry of Known it is or null.
     static string Base(string h) { var p = h.Split('.'); return p.Length < 2 ? h : p[p.Length - 2]; }
     public static List<string[]> All { get { return all ?? (all = Store.Read("safari-trackers.txt").Where(r => r.Length > 2 && (Store.D(r[0]) ?? DateTime.MinValue) > DateTime.Now.AddDays(-30)).ToList()); } } static List<string[]> all;
     static readonly HashSet<string> today = new HashSet<string>();
     public static bool Add(string tracker, string site) { var d = Store.D(DateTime.Today); if (!today.Add(d + tracker + "\t" + site) || All.Any(r => r[0] == d && r[1] == tracker && r[2] == site)) return false; All.Add(new[] { d, tracker, site }); return true; }
     public static void Save() { if (all != null) Store.Write("safari-trackers.txt", all); }
+    public static List<string[]> Rows() { return all == null ? null : all.ToList(); }
     public static void Clear() { all = new List<string[]>(); today.Clear(); Save(); }
 }
 
