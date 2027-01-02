@@ -20,13 +20,15 @@ static class Track
     // Null when it is none, or belongs to the page itself.
     public static string Of(string url, string site)
     {
-        Uri u; if (site == "" || !Uri.TryCreate(url, UriKind.Absolute, out u)) return null; var h = u.Host; var k = Known.FirstOrDefault(x => h == x || h.EndsWith("." + x)); if (k == null || Base(site) == Base(k)) return null; foreach (var p in Paths) { var q = p.Split('|'); if (k == q[0] && !u.AbsolutePath.StartsWith(q[1])) return null; } return k;
+        Uri u; if (site == "" || !Uri.TryCreate(url, UriKind.Absolute, out u)) return null; var h = u.Host; string k; if (!kinds.TryGetValue(h, out k)) kinds[h] = k = Known.FirstOrDefault(x => h == x || h.EndsWith("." + x)); if (k == null || Base(site) == Base(k)) return null; foreach (var p in Paths) { var q = p.Split('|'); if (k == q[0] && !u.AbsolutePath.StartsWith(q[1])) return null; } return k;
     }
+    static readonly Dictionary<string, string> kinds = new Dictionary<string, string>();   // Host, and the entry of Known it is or null.
     static string Base(string h) { var p = h.Split('.'); return p.Length < 2 ? h : p[p.Length - 2]; }
     public static List<string[]> All { get { return all ?? (all = Store.Read("safari-trackers.txt").Where(r => r.Length > 2 && (Store.D(r[0]) ?? DateTime.MinValue) > DateTime.Now.AddDays(-30)).ToList()); } } static List<string[]> all;
     static readonly HashSet<string> today = new HashSet<string>();
     public static bool Add(string tracker, string site) { var d = Store.D(DateTime.Today); if (!today.Add(d + tracker + "\t" + site) || All.Any(r => r[0] == d && r[1] == tracker && r[2] == site)) return false; All.Add(new[] { d, tracker, site }); return true; }
     public static void Save() { if (all != null) Store.Write("safari-trackers.txt", all); }
+    public static List<string[]> Rows() { return all == null ? null : all.ToList(); }
     public static void Clear() { all = new List<string[]>(); today.Clear(); Save(); }
 }
 
@@ -86,7 +88,7 @@ partial class SafariWin
                     }
                     if (l.Count == 0) return null; var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition()); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) }); g.ColumnDefinitions.Add(new ColumnDefinition()); for (int i = 0; i < l.Count; i++) { if (i % 2 == 0) g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); var c = PageCard(l[i][1], l[i][2], Ago(Store.D(l[i][0])), null); Grid.SetRow(c, i / 2); Grid.SetColumn(c, i % 2 * 2); g.Children.Add(c); } return g;
                 }
-            case "often": { if (secret || Opt("safariOften", 1) == 0) return null; var favs = new HashSet<string>(marks.Where(m => m.Kind == "fav").Select(m => Tab.HostOf(m.Url))); var often = past.Where(x => { var d = Store.D(x[0]); return d != null && d.Value > DateTime.Now.AddDays(-30); }).GroupBy(x => Tab.HostOf(x[2])).Where(g => g.Count() > 2 && !favs.Contains(g.Key)).OrderByDescending(g => g.Count()).Take(startCols).ToList(); return often.Count == 0 ? null : Rows(often.Select(g => { var url = "https://" + new Uri(g.Last()[2]).Authority; var n = SiteName(g.Key); return Big(n, url, K.Menu(K.Item("Open in New Tab", () => Open(new Tab { Url = url })), K.Item("Add to Favorites", () => { marks.Add(new Mark { Kind = "fav", Title = n, Url = url }); Later(); Home_(); }), K.Item("Remove", () => { past.RemoveAll(x => Tab.HostOf(x[2]) == g.Key); Later(); Home_(); }))); }), startCols); }
+            case "often": { if (secret || Opt("safariOften", 1) == 0) return null; var favs = new HashSet<string>(marks.Where(m => m.Kind == "fav").Select(m => Tab.HostOf(m.Url))); var often = past.Where(x => { var d = Store.D(x[0]); return d != null && d.Value > DateTime.Now.AddDays(-30); }).GroupBy(x => Tab.HostOf(x[2])).Where(g => g.Count() > 2 && !favs.Contains(g.Key)).OrderByDescending(g => g.Count()).Take(startCols).ToList(); return often.Count == 0 ? null : Rows(often.Where(g => { Uri u; return Uri.TryCreate(g.Last()[2], UriKind.Absolute, out u) && !string.IsNullOrEmpty(u.Host); }).Select(g => { Uri u; Uri.TryCreate(g.Last()[2], UriKind.Absolute, out u); var url = "https://" + u.Host; var n = SiteName(g.Key); return Big(n, url, K.Menu(K.Item("Open in New Tab", () => Open(new Tab { Url = url })), K.Item("Add to Favorites", () => { marks.Add(new Mark { Kind = "fav", Title = n, Url = url }); Later(); Home_(); }), K.Item("Remove", () => { past.RemoveAll(x => Tab.HostOf(x[2]) == g.Key); Later(); Home_(); }))); }), startCols); }
             case "closed": { if (closed.Count == 0) return null; return Rows(closed.Take(startCols).Select(t => Cell(Face(t.Title, t.Url), t.Title, () => { var l = closed.ToList(); l.Remove(t); closed.Clear(); l.Reverse(); foreach (var x in l) closed.Push(x); Open(t); }, null)), startCols); }
             case "privacy": return secret ? null : PrivacyCard();
             case "read": { var l = marks.Where(m => m.Kind == "read").OrderByDescending(m => m.When).Take(4).ToList(); if (l.Count == 0) return null; var s = new StackPanel(); foreach (var m in l) s.Children.Add(PageCard(m.Title, m.Url, Ago(m.When), MarkMenu(m))); return s; }
